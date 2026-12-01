@@ -40,6 +40,7 @@ import {
 import { readRemoteCompletionIdentity } from './completion-identity.ts'
 import { DeviceAuthManager, type VerifiedAuthCacheEntry } from './auth.ts'
 import { decodeCatalogDocument, decodeLegacyCatalogs, encodeCatalogDocument } from './catalog-codec.ts'
+import { inspectStorageLock, type StorageLockInspection } from './storage-lock.ts'
 import { JsonSnapshotFile } from './storage.ts'
 import { requestRemote } from './http-request.ts'
 import { sanitizeGroupState } from './native-bridge.ts'
@@ -273,6 +274,14 @@ export interface LocalHostProvider {
   readonly localSubagentSessionIds?: () => readonly string[]
 }
 
+/** Read-only storage/lock health included in the Diagnostics report. */
+export interface DeviceStorageHealth {
+  readonly dataFile: string
+  readonly secretsFile: string
+  readonly dataLock: StorageLockInspection
+  readonly secretsLock: StorageLockInspection
+}
+
 export class DeviceRegistry {
   readonly authManager: DeviceAuthManager
   readonly nativeProxyManager: NativeProxyManager
@@ -400,7 +409,7 @@ export class DeviceRegistry {
 
   constructor(
     private readonly dataFilePath: string,
-    secretsFilePath: string,
+    private readonly secretsFilePath: string,
     private readonly localHost: LocalHostProvider,
     private readonly options: {
       enableTunnels?: boolean
@@ -1600,6 +1609,22 @@ export class DeviceRegistry {
       void this.mountClient(config)
     }
     this.startRunningReconcile()
+  }
+
+  /**
+   * Read-only storage health for support reports.
+   *
+   * Returns paths and the state of both lock files; never repairs a lock, never
+   * reads document contents. `stale` mirrors what the next write would recover,
+   * so a "Storage is busy" report can be diagnosed without stopping the Host.
+   */
+  storageHealth(): DeviceStorageHealth {
+    return {
+      dataFile: this.dataFilePath,
+      secretsFile: this.secretsFilePath,
+      dataLock: inspectStorageLock(`${this.dataFilePath}.lock`),
+      secretsLock: inspectStorageLock(`${this.secretsFilePath}.lock`),
+    }
   }
 
   dispose(): void {

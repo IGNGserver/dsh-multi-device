@@ -12,7 +12,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
 import type { DeviceView, MultiDeviceSnapshot, NativePageRelease } from './contract.ts';
-import type { DeviceRegistry } from './host/registry.ts';
+import type { DeviceRegistry, DeviceStorageHealth } from './host/registry.ts';
 export declare const MULTI_DEVICE_API_PATH = "/multi-device/api";
 export declare const MULTI_DEVICE_EVENTS_PATH = "/multi-device/events";
 /**
@@ -168,6 +168,11 @@ export interface MultiDeviceDiagnostics {
     /** Session identities and categories only; no conversation content or credentials. */
     readonly attentionByDevice?: MultiDeviceSnapshot['attentionByDevice'];
     readonly client?: DiagnosticsClientReport;
+    /**
+     * Local storage paths and lock-file health (owner PID, age, stale flag).
+     * Paths and lock metadata only; never device documents, secrets or cookies.
+     */
+    readonly storage?: DeviceStorageHealth;
 }
 /** Parse the Client's Diagnostics payload; unknown fields are dropped. */
 export declare function readDiagnosticsClientReport(raw: unknown): DiagnosticsClientReport | undefined;
@@ -177,7 +182,7 @@ export declare function readDiagnosticsClientReport(raw: unknown): DiagnosticsCl
  * Per-device staging (`state`, `catalogStale`, counts, last error) is what
  * explains a "device tab shows nothing" report.
  */
-export declare function buildDiagnostics(snapshot: MultiDeviceSnapshot, client?: DiagnosticsClientReport, now?: number): MultiDeviceDiagnostics;
+export declare function buildDiagnostics(snapshot: MultiDeviceSnapshot, client?: DiagnosticsClientReport, now?: number, storage?: DeviceStorageHealth): MultiDeviceDiagnostics;
 export declare class MultiDeviceControlPlane {
     private readonly registry;
     private readonly admitRequest?;
