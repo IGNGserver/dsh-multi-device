@@ -1,4 +1,4 @@
-import { type DeviceAuthState, type DeviceCatalogCache, type DeviceConfig, DeviceId, type DeviceView, type MultiDeviceSnapshot, type MultiDeviceUiPreferences, type SshKeyEntry, type TaskbarSummaryScope, type UpsertDeviceInput, type WorkspaceViewState } from '../contract.ts';
+import { type AppBadgeMetric, type DeviceAuthState, type DeviceCatalogCache, type DeviceConfig, DeviceId, type DeviceView, type MultiDeviceSnapshot, type MultiDeviceUiPreferences, type SshKeyEntry, type TaskbarSummaryScope, type UpsertDeviceInput, type WorkspaceViewState } from '../contract.ts';
 import { type DeviceAttentionView, type SessionAttentionFact } from '../attention.ts';
 import { DeviceAuthManager } from './auth.ts';
 import { type StorageLockInspection } from './storage-lock.ts';
@@ -21,6 +21,8 @@ export declare function collectAttentionSessionTitles(attention: Readonly<Record
 export declare function describeProbeFailure(status: number | undefined, input: UpsertDeviceInput): string;
 /** Unknown/absent scope values fall back to the sidebar-matching default. */
 export declare function sanitizeTaskbarSummaryScope(value: unknown, fallback?: TaskbarSummaryScope): TaskbarSummaryScope;
+/** Unknown/absent badge metrics fall back to the historical `unread` count. */
+export declare function sanitizeAppBadgeMetric(value: unknown, fallback?: AppBadgeMetric): AppBadgeMetric;
 export declare const ACTIVE_RECONCILE_BASE_MS = 45000;
 export declare const IDLE_RECONCILE_BASE_MS = 180000;
 export declare function computeAdaptiveReconcileDelayMs(hasActiveWork: boolean, randomFn?: () => number): number;

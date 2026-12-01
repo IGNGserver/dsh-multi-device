@@ -52,6 +52,7 @@ import {
 } from './barMetrics.ts'
 import { attentionUnreadIds } from '../attention.ts'
 import { AttentionDetails } from './AttentionDetails.tsx'
+import { fleetAttentionView } from './fleetSummary.ts'
 import type { MultiDeviceLocaleKey } from './locales.ts'
 import { assessBrowserNativeAccess } from '../host/browser-relay.ts'
 import { clientStore, deviceStateToDotState, useMultiDeviceState } from './state.ts'
@@ -356,6 +357,12 @@ export function NativeTabBar({
   const state = useMultiDeviceState()
   const { devices } = state.snapshot
   const visibleDevices = devices.filter(device => device.enabled !== false)
+  // Opt-in fleet capsule: one synthetic view over every enabled device, so the
+  // three categories stay visible at once even where the OS badge can only
+  // carry one number. Skipped entirely while the preference is off.
+  const fleetView = state.snapshot.ui?.fleetSummary === true
+    ? fleetAttentionView(state.snapshot)
+    : undefined
   const [layout, setLayout] = useState<(BarLayout & { readonly platformChrome: HostPlatformChromeKind }) | undefined>(undefined)
   const [obstructed, setObstructed] = useState<string | undefined>(undefined)
   const barRef = useRef<HTMLDivElement | null>(null)
@@ -616,6 +623,19 @@ export function NativeTabBar({
           `margin-inline-start: auto` keeps it out of the tab strip's scroll
           area, so the Settings entry can never be scrolled away or clipped. */}
       <div className="dsh-md-native-bar-trailing" ref={trailingRef}>
+        {fleetView !== undefined && (
+          <span className="dsh-md-fleet-summary">
+            <AttentionDetails
+              view={fleetView}
+              deviceName={t('fleetSummaryLabel')}
+              t={t}
+              nativeBar
+              rowDeviceNamesFromSnapshot
+              scopeNote={t('fleetSummaryScope')}
+            />
+          </span>
+        )}
+
         {activeDevice !== undefined && (
           <div className="dsh-md-native-bar-actions">
             <Tooltip label={t('reloadPage')} side="bottom">
@@ -680,6 +700,12 @@ export function NativeViewport({
   const state = useMultiDeviceState()
   const { devices } = state.snapshot
   const visibleDevices = devices.filter(device => device.enabled !== false)
+  // Opt-in fleet capsule: one synthetic view over every enabled device, so the
+  // three categories stay visible at once even where the OS badge can only
+  // carry one number. Skipped entirely while the preference is off.
+  const fleetView = state.snapshot.ui?.fleetSummary === true
+    ? fleetAttentionView(state.snapshot)
+    : undefined
   const activeDevice = visibleDevices.find(device => device.id === state.activeNativeDeviceId)
   const stageRef = useRef<HTMLDivElement | null>(null)
 

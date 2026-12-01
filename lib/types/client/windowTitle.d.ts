@@ -43,9 +43,8 @@ export declare function resolveWindowTitle(input: WindowTitleInput): string | un
  * The aggregate line for one snapshot, or `undefined` to leave the title alone.
  *
  * Reads only the Host-published projection, so a toggle flip or a device count
- * change repaints the title without any extra request. `all` (the default) is
- * the historical total; the optional `active` / `workspace` scopes only narrow
- * which Sessions feed the same pure counter.
+ * change repaints the title without any extra request. Scope resolution lives in
+ * {@link resolveScopedTally} because the OS app badge renders the same tally.
  */
 export declare function resolveTaskbarSummary(snapshot: MultiDeviceSnapshot, t: TaskbarTranslate, activeDeviceId?: DeviceId, workspaceSessionIds?: ReadonlySet<string>): string | undefined;
 /**

@@ -8,6 +8,18 @@ export interface AttentionDetailsProps {
     readonly t: (key: MultiDeviceLocaleKey) => string;
     /** Dense rows for the Native Mode tab bar (same surface, tighter list). */
     readonly nativeBar?: boolean;
+    /**
+     * Resolve each remote row's device from the snapshot instead of the capsule's
+     * `deviceName`. The fleet summary aggregates several devices into one view,
+     * so its rows must name their own device; a per-device capsule keeps the
+     * single owning name it already has.
+     */
+    readonly rowDeviceNamesFromSnapshot?: boolean;
+    /**
+     * Tooltip for the counting scope. The fleet summary spans several devices,
+     * so the per-device "counts every Session on this device" wording would lie.
+     */
+    readonly scopeNote?: string;
     /** Compatibility with Hosts predating the shared projection. */
     readonly fallback?: {
         readonly runningCount?: number;
@@ -59,4 +71,4 @@ export interface AttentionSegment {
  * capsule readable for someone who cannot tell amber from green.
  */
 export declare function attentionSegments(view: DeviceAttentionView | undefined, fallback?: AttentionDetailsProps['fallback']): AttentionSegment[];
-export declare function AttentionDetails({ view, deviceName, t, nativeBar, fallback, }: AttentionDetailsProps): React.ReactElement;
+export declare function AttentionDetails({ view, deviceName, t, nativeBar, rowDeviceNamesFromSnapshot, scopeNote, fallback, }: AttentionDetailsProps): React.ReactElement;

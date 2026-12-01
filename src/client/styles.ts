@@ -759,6 +759,19 @@ html[data-platform='darwin']:not([data-fullscreen]) .dsh-md-native-bar[data-comp
   margin-inline-start: auto;
 }
 
+/*
+ * Fleet-wide task capsule docked in the trailing cluster. Same capsule language
+ * as the per-device tabs, kept out of the scrolling tab strip so the aggregate
+ * can never be scrolled away; the cluster's own 8px gap separates it from the
+ * active-device actions and the Settings entry.
+ */
+.dsh-md-fleet-summary {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+
 .dsh-md-native-mode-switch-wrap {
   display: inline-flex;
   align-items: center;

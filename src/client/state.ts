@@ -22,6 +22,7 @@ import {
   type WorkspaceViewState,
 } from '../contract.ts'
 import type { ControlPlaneRequest, DiagnosticsClientReport, MultiDeviceDiagnostics } from '../runtime.ts'
+import { readAppBadgeStatus } from './appBadgeStatus.ts'
 import { readNativeBarMetrics, readNativeBarObstruction } from './barMetrics.ts'
 
 /** Per-browser memory of the device tab. */
@@ -233,6 +234,10 @@ const EMPTY_SNAPSHOT: MultiDeviceSnapshot = {
     crossHostUiState: false,
     taskbarSummary: false,
     taskbarSummaryScope: 'all',
+    appBadge: false,
+    appBadgeMetric: 'unread',
+    appBadgeDotForRunning: true,
+    fleetSummary: false,
     maxKeepAlivePages: DEFAULT_MAX_KEEP_ALIVE_PAGES,
     keepAliveIdleMinutes: DEFAULT_KEEP_ALIVE_IDLE_MINUTES,
   },
@@ -1137,6 +1142,7 @@ export function collectClientDiagnosticsReport(): DiagnosticsClientReport | unde
   if (typeof window === 'undefined') return undefined
   const bar = readNativeBarMetrics()
   const obstruction = readNativeBarObstruction()
+  const appBadge = readAppBadgeStatus()
   return {
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
@@ -1153,6 +1159,7 @@ export function collectClientDiagnosticsReport(): DiagnosticsClientReport | unde
     ...(typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string'
       ? { userAgent: navigator.userAgent }
       : {}),
+    ...(appBadge !== undefined ? { appBadge } : {}),
     ...(() => {
       const state = clientStore.getSnapshot()
       return {

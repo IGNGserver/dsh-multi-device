@@ -67,6 +67,18 @@ export interface AttentionDetailsProps {
   readonly t: (key: MultiDeviceLocaleKey) => string
   /** Dense rows for the Native Mode tab bar (same surface, tighter list). */
   readonly nativeBar?: boolean
+  /**
+   * Resolve each remote row's device from the snapshot instead of the capsule's
+   * `deviceName`. The fleet summary aggregates several devices into one view,
+   * so its rows must name their own device; a per-device capsule keeps the
+   * single owning name it already has.
+   */
+  readonly rowDeviceNamesFromSnapshot?: boolean
+  /**
+   * Tooltip for the counting scope. The fleet summary spans several devices,
+   * so the per-device "counts every Session on this device" wording would lie.
+   */
+  readonly scopeNote?: string
   /** Compatibility with Hosts predating the shared projection. */
   readonly fallback?: {
     readonly runningCount?: number
@@ -170,6 +182,7 @@ interface OpenAttentionMenuGroupProps {
   readonly t: (key: MultiDeviceLocaleKey) => string
   readonly unavailableText: string
   readonly runningDetails?: DeviceAttentionView['runningDetails']
+  readonly readDeviceNameFromSnapshot?: boolean
   readonly onOpenRow: (row: AttentionSessionRow) => Promise<void>
 }
 
@@ -182,6 +195,7 @@ function OpenAttentionMenuGroup({
   t,
   unavailableText,
   runningDetails,
+  readDeviceNameFromSnapshot,
   onOpenRow,
 }: OpenAttentionMenuGroupProps): React.ReactElement {
   // Subscribed only while a capsule menu is open so closed tab badges pay zero
@@ -197,7 +211,7 @@ function OpenAttentionMenuGroup({
     }
     const rows = resolveAttentionSessions(ids, snapshot, {
       localDeviceName: t('nativeLocalTab'),
-      owningDeviceName: deviceName,
+      ...(readDeviceNameFromSnapshot === true ? {} : { owningDeviceName: deviceName }),
       title: titleFor,
     })
     return rows.map(row => {
@@ -248,6 +262,8 @@ export function AttentionDetails({
   deviceName,
   t,
   nativeBar = false,
+  rowDeviceNamesFromSnapshot = false,
+  scopeNote,
   fallback,
 }: AttentionDetailsProps): React.ReactElement {
   const state = useMultiDeviceState()
@@ -321,7 +337,7 @@ export function AttentionDetails({
           className="dsh-md-tab-status"
           role={segments.length > 0 ? 'group' : 'status'}
           aria-label={capsuleLabel}
-          title={stale ? words.stale : t('attentionScopeDevice')}
+          title={stale ? words.stale : (scopeNote ?? t('attentionScopeDevice'))}
           data-stale={stale ? 'true' : undefined}
           data-empty={segments.length === 0 ? 'true' : undefined}
         >
@@ -373,6 +389,7 @@ export function AttentionDetails({
                     t={t}
                     unavailableText={words.unavailable}
                     runningDetails={segment.category === 'running' ? view?.runningDetails : undefined}
+                    readDeviceNameFromSnapshot={rowDeviceNamesFromSnapshot}
                     onOpenRow={openRow}
                   />
                 ) : null}

@@ -13,6 +13,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
+  APP_BADGE_METRICS,
+  type AppBadgeMetric,
   type DeviceAuthState,
   type DeviceCatalogCache,
   type DeviceConfig,
@@ -190,6 +192,10 @@ const DEFAULT_UI_PREFERENCES: MultiDeviceUiPreferences = {
   crossHostUiState: false,
   taskbarSummary: false,
   taskbarSummaryScope: 'all',
+  appBadge: false,
+  appBadgeMetric: 'unread',
+  appBadgeDotForRunning: true,
+  fleetSummary: false,
   maxKeepAlivePages: 6,
   keepAliveIdleMinutes: 30,
 }
@@ -200,6 +206,16 @@ export function sanitizeTaskbarSummaryScope(
   fallback: TaskbarSummaryScope = 'all',
 ): TaskbarSummaryScope {
   return value === 'all' || value === 'active' || value === 'workspace' ? value : fallback
+}
+
+/** Unknown/absent badge metrics fall back to the historical `unread` count. */
+export function sanitizeAppBadgeMetric(
+  value: unknown,
+  fallback: AppBadgeMetric = 'unread',
+): AppBadgeMetric {
+  return typeof value === 'string' && (APP_BADGE_METRICS as readonly string[]).includes(value)
+    ? (value as AppBadgeMetric)
+    : fallback
 }
 
 function sanitizeKeepAlivePages(value: unknown, fallback = 6): number {
@@ -2379,6 +2395,18 @@ export class DeviceRegistry {
       taskbarSummaryScope: patch.taskbarSummaryScope === undefined
         ? sanitizeTaskbarSummaryScope(this.uiPreferences.taskbarSummaryScope)
         : sanitizeTaskbarSummaryScope(patch.taskbarSummaryScope, sanitizeTaskbarSummaryScope(this.uiPreferences.taskbarSummaryScope)),
+      appBadge: patch.appBadge === undefined
+        ? this.uiPreferences.appBadge === true
+        : patch.appBadge === true,
+      appBadgeMetric: patch.appBadgeMetric === undefined
+        ? sanitizeAppBadgeMetric(this.uiPreferences.appBadgeMetric)
+        : sanitizeAppBadgeMetric(patch.appBadgeMetric, sanitizeAppBadgeMetric(this.uiPreferences.appBadgeMetric)),
+      appBadgeDotForRunning: patch.appBadgeDotForRunning === undefined
+        ? this.uiPreferences.appBadgeDotForRunning !== false
+        : patch.appBadgeDotForRunning === true,
+      fleetSummary: patch.fleetSummary === undefined
+        ? this.uiPreferences.fleetSummary === true
+        : patch.fleetSummary === true,
       maxKeepAlivePages: patch.maxKeepAlivePages === undefined
         ? sanitizeKeepAlivePages(this.uiPreferences.maxKeepAlivePages)
         : sanitizeKeepAlivePages(patch.maxKeepAlivePages, sanitizeKeepAlivePages(this.uiPreferences.maxKeepAlivePages)),
@@ -2601,6 +2629,10 @@ export class DeviceRegistry {
           crossHostUiState: raw.ui.crossHostUiState === true,
           taskbarSummary: raw.ui.taskbarSummary === true,
           taskbarSummaryScope: sanitizeTaskbarSummaryScope(raw.ui.taskbarSummaryScope),
+          appBadge: raw.ui.appBadge === true,
+          appBadgeMetric: sanitizeAppBadgeMetric(raw.ui.appBadgeMetric),
+          appBadgeDotForRunning: raw.ui.appBadgeDotForRunning !== false,
+          fleetSummary: raw.ui.fleetSummary === true,
           maxKeepAlivePages: sanitizeKeepAlivePages(raw.ui.maxKeepAlivePages),
           keepAliveIdleMinutes: sanitizeKeepAliveIdleMinutes(raw.ui.keepAliveIdleMinutes),
         }

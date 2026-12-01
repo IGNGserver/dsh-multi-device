@@ -32,6 +32,8 @@
 - 标签只呈现一个状态胶囊（`dsh-md-tab-status`），按上述顺序排列**黄色＝待回复、蓝色＝运行中、绿色＝完成未读**的纯数字；空类别不渲染、不占位，缓存态用半透明虚线与空圈表达，颜色从不作为唯一通道（位置、计数、`title`、`aria-label`、菜单分组标题同时给出语义）。
 - 折叠工作区、归档与独立子代理行不改变设备计数；离线设备显示"上次已知"而不是精确当前值。菜单中的运行成员标注自身/子代理来源；`attentionByDevice.cwdBySession` 仅携带三个可见类别的 cwd，供工作区口径使用。
 - 窗口标题任务汇总默认统计全部设备（`taskbarSummaryScope: all`），标题就是总数；可在设置改当前设备或当前工作区（按活动会话 `cwd` 过滤，目录不可知时回退设备）。标题始终是纯计数，不加范围前缀。
+- OS 应用角标复用同一个 `resolveScopedTally` 口径：Client 直接调用 renderer 的 `navigator.setAppBadge` / `clearAppBadge`（Electron Badging API → `Browser::SetBadgeCount`），不经过 Host、不需要预加载桥。平台呈现：macOS Dock 数字、Windows 任务栏数字 overlay、Linux Unity `LauncherEntry` D-Bus（仅 KDE Plasma / Ubuntu Dock 等实现者显示，原生 GNOME 静默）；只支持一个数字或"点"，>99 由 Electron 饱和为 `99+`，`0` 一律走 `clearAppBadge`。角标是应用级单值状态：Desktop 只有一个主窗口实例写入，Web 多标签页则"最后写入者生效"；只清除本页真正设置过的值（避免清掉别人的角标），页面卸载/dispose 时清除自己的值，窗口隐藏时保留（Dock/taskbar 角标的意义所在）。诊断的 `client.appBadge` 记录 `unsupported` / `insecure` / `idle` / `dot` / `count:N` / `error`。
+- 标签条总览胶囊是纯前端的可选汇总（`fleetSummary`）：`fleetAttentionView` 把 Host 的每设备投影合成为一个合成 `DeviceAttentionView`（启用设备、成员去重、`fresh` 取与），复用设备胶囊的 `AttentionDetails` 渲染与菜单；跨设备行用快照中的设备名，不写死胶囊标题。
 - 新一轮运行不清除未读；`ReadStateTracker.observeRunning(true)` 只更新运行基线，完成未读保持到打开会话或显式已读 ACK。
 - 快照投递有双向兜底：Host SSE 在背压 15s 后断流重连；Client 在可见、SSE OPEN 但 20s 无快照时走一次 HTTP 快照，并在 visibility/focus 时重验。诊断的 `client` 节点带最后应用的 revision、快照年龄与 SSE 状态。
 - 界面状态分 `local` 与 `remote:<transport>` 两个 scope：本机由 client 入口包 `uiWorkspace.view` 的 action 上报/回灌；远端由注入桥接上报/回灌。Host 用 HLC 按字段合并并持久化，同一 Host 的所有浏览器共享；跨控制机时只复制 `remote:` scope，写入被动远端文件，远端零插件。

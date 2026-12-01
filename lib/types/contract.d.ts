@@ -449,6 +449,24 @@ export declare function sameWorkspaceViewState(left: WorkspaceViewState | undefi
  * not repeated as a prefix in the taskbar.
  */
 export type TaskbarSummaryScope = 'all' | 'active' | 'workspace';
+/**
+ * Which Session count the OS application badge mirrors.
+ *
+ * The badge is a single integer (or a dot), so one metric has to be chosen:
+ *
+ * - `unread` (default): finished-and-unread completions, the classic "new
+ *   results" badge.
+ * - `pending`: Sessions waiting for a reply.
+ * - `actionable`: pending + unread, i.e. everything that wants the user's
+ *   attention; running work is not actionable and stays out.
+ * - `running`: Sessions currently executing.
+ *
+ * The badge uses the same scope as the window-title summary so the two
+ * surfaces can never disagree about which Sessions they count.
+ */
+export declare const APP_BADGE_METRICS: readonly ["unread", "pending", "actionable", "running"];
+/** Display order and validation source for {@link AppBadgeMetric}. */
+export type AppBadgeMetric = (typeof APP_BADGE_METRICS)[number];
 /** Display preferences persisted by the Host. */
 export interface MultiDeviceUiPreferences {
     /**
@@ -483,6 +501,39 @@ export interface MultiDeviceUiPreferences {
      * behaves as `all`.
      */
     readonly taskbarSummaryScope?: TaskbarSummaryScope;
+    /**
+     * Mirror one task count onto the operating system's application badge.
+     *
+     * Off by default: the badge is real OS chrome (a red Dock bubble on macOS, a
+     * taskbar overlay icon on Windows) and some users do not want the application
+     * icon modified. The badge shows exactly one number — or a dot when
+     * {@link appBadgeDotForRunning} is on and only work is running — because the
+     * platform APIs accept nothing richer. Browsers without a desktop shell and
+     * Linux window managers without a LauncherEntry listener silently show
+     * nothing.
+     */
+    readonly appBadge?: boolean;
+    /**
+     * Which count the badge shows. Absent means `unread` (finished, unread),
+     * which is also the value an older Host persisted.
+     */
+    readonly appBadgeMetric?: AppBadgeMetric;
+    /**
+     * When the chosen metric is zero but Sessions are running, show the badge's
+     * "unspecified" dot instead of clearing it, so background work is still
+     * visible. Defaults to true; Linux ignores the dot because its LauncherEntry
+     * protocol carries a count only.
+     */
+    readonly appBadgeDotForRunning?: boolean;
+    /**
+     * Keep a compact fleet-wide task capsule at the end of the device tab strip.
+     *
+     * Off by default: the tab strip already carries one capsule per device, and
+     * the fleet capsule is meant for people who want the three categories
+     * (running / needs reply / finished-unread) visible at once on platforms
+     * whose OS badge can only show one number.
+     */
+    readonly fleetSummary?: boolean;
     /**
      * Maximum number of background Native Mode device frames kept alive in the DOM (`1..12`, defaults to `6`).
      * Dirty-draft pages are protected from eviction.
