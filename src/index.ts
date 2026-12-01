@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readLocalAttentionCatalog } from './host/local-attention.ts'
 import { DeviceRegistry } from './host/registry.ts'
+import { sweepStorageLock } from './host/storage-lock.ts'
 import { resolvePluginStorage } from './host/storage.ts'
 import {
   admitMultiDeviceRequest,
@@ -79,6 +80,24 @@ function appendBootLog(dshHome: string, line: string): void {
   }
 }
 
+/**
+ * Clear lock files left by a writer that crashed before releasing its lease.
+ *
+ * Desktop users cannot inspect or remove these files themselves, and a single
+ * leftover lock used to make every later save fail with a misleading "other
+ * writer is running" error until the Host was stopped and the file deleted by
+ * hand. Recovery only ever removes a lock whose owner is provably gone or whose
+ * age exceeds any possible in-flight write; live, foreign and unreadable locks
+ * stay in place and are recorded for diagnosis.
+ */
+function sweepResidualLocks(dshHome: string, dataFile: string, secretsFile: string): void {
+  for (const path of [`${dataFile}.lock`, `${secretsFile}.lock`]) {
+    const result = sweepStorageLock(path)
+    if (result.action === 'recovered') appendBootLog(dshHome, `lock:recovered ${path}`)
+    else if (result.action === 'busy') appendBootLog(dshHome, `lock:busy ${path} ${result.detail ?? ''}`)
+  }
+}
+
 export function apply(ctx: Context, config?: Config): void {
   const resolved = Config(config ?? {})
   const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh')
@@ -90,6 +109,7 @@ export function apply(ctx: Context, config?: Config): void {
 
   appendBootLog(dshHome, 'apply:enter')
   try {
+    sweepResidualLocks(dshHome, dataFile, secretsFile)
     applyHost(ctx, resolved, dshHome, dataFile, secretsFile)
     appendBootLog(dshHome, 'apply:ok')
   } catch (error) {

@@ -3,7 +3,7 @@ import { createHash, randomUUID, webcrypto } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { acquireStorageLock, acquireStorageLockAsync, assertStorageLockAvailable, assertStorageLockAvailableAsync } from './storage-lock.ts'
+import { acquireStorageLock, acquireStorageLockAsync, assertStorageLockAvailable, assertStorageLockAvailableAsync, sweepStorageLock } from './storage-lock.ts'
 
 function bytes(path: string): string | undefined {
   try { return readFileSync(path, 'utf8') }
@@ -229,7 +229,12 @@ export function resolvePluginStorage(home: string, profileDir?: string, profile 
     if (document === undefined || document.version !== 1) throw new Error(`Unsupported legacy plugin state: ${source}`)
     if (target === targets.dataFile) document.hostId = randomUUID()
     const destination = new JsonSnapshotFile(target)
-    if (destination.read() === undefined) destination.write(document)
+    // A crashed copy attempt can leave a dead lock; clear only a provably stale
+    // owner before the one-time write instead of failing activation on it.
+    if (destination.read() === undefined) {
+      sweepStorageLock(`${target}.lock`)
+      destination.write(document)
+    }
   }
   return targets
 }
