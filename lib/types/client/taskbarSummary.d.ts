@@ -23,7 +23,7 @@
  * @module dsh-multi-device/client/taskbarSummary
  */
 import type { DeviceAttentionView } from '../attention.ts';
-import { type DeviceView } from '../contract.ts';
+import { type DeviceId, type DeviceView, type MultiDeviceSnapshot } from '../contract.ts';
 import type { MultiDeviceLocaleKey } from './locales.ts';
 /** The three categories the device capsule shows, in title order. */
 export declare const TASKBAR_SEGMENT_ORDER: readonly ["running", "pending", "unread"];
@@ -92,3 +92,24 @@ export type TaskbarTranslate = (key: MultiDeviceLocaleKey) => string;
  * Settings and is deliberately not repeated as a prefix in the taskbar.
  */
 export declare function formatTaskbarSummary(tally: TaskbarTally, t: TaskbarTranslate): string | undefined;
+/** Inputs of the shared title/badge scope resolver. */
+export interface TaskbarTallyScopeInput {
+    readonly snapshot: MultiDeviceSnapshot;
+    /** Device whose tab is on screen; `undefined` means 本机. */
+    readonly activeDeviceId?: DeviceId;
+    /**
+     * Session IDs in the active conversation's workspace on the active device;
+     * only consulted by the `workspace` scope, and only when the Host publishes
+     * the attention projection the filter applies to.
+     */
+    readonly workspaceSessionIds?: ReadonlySet<string>;
+}
+/**
+ * The tally the window title and the OS badge both render.
+ *
+ * One resolver means the two surfaces cannot disagree about which Sessions
+ * they count. The scope is a display preference (Settings → 任务汇总范围), so
+ * this doesn't look at `taskbarSummary.appBadge` toggles; callers decide
+ * whether they are enabled and simply format or badge the returned tally.
+ */
+export declare function resolveScopedTally(input: TaskbarTallyScopeInput): TaskbarTally;

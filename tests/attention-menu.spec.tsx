@@ -16,6 +16,7 @@ import {
   type MultiDeviceSnapshot,
 } from '../src/contract.ts'
 import { AttentionDetails } from '../src/client/AttentionDetails.tsx'
+import { fleetAttentionView } from '../src/client/fleetSummary.ts'
 import { zh, type MultiDeviceLocaleKey } from '../src/client/locales.ts'
 
 const deviceId = DeviceId('dev-a')
@@ -244,5 +245,50 @@ describe('attention menu', () => {
     expect(mock.useSessionListSnapshot).not.toHaveBeenCalled()
     await openMenu(renderer)
     expect(mock.useSessionListSnapshot).toHaveBeenCalled()
+  })
+})
+
+describe('fleet summary capsule', () => {
+  it('names each row after its own device instead of the capsule label', async () => {
+    const secondId = DeviceId('dev-b')
+    const secondSession = encodeRemoteSessionId(secondId, 'raw-2')
+    const fleetSnapshot = {
+      ...snapshot,
+      devices: [
+        { ...(snapshot.devices[0] as DeviceView), id: deviceId, name: 'ubuntu-dev' },
+        { ...(snapshot.devices[0] as DeviceView), id: secondId, name: 'macos-dev' },
+      ],
+      attentionByDevice: {
+        [deviceId]: { ...running, eligibleSessionIds: [], runningSessionIds: [], unreadSessionIds: [remoteSession] },
+        [secondId]: { ...running, eligibleSessionIds: [], runningSessionIds: [], unreadSessionIds: [secondSession] },
+      },
+    } as unknown as MultiDeviceSnapshot
+    mock.state = { snapshot: fleetSnapshot }
+    const fleet = fleetAttentionView(fleetSnapshot)!
+
+    let renderer!: ReactTestRenderer
+    act(() => {
+      renderer = create(React.createElement(AttentionDetails, {
+        view: fleet,
+        deviceName: '全部设备',
+        t,
+        nativeBar: true,
+        rowDeviceNamesFromSnapshot: true,
+      }))
+    })
+    renderers.push(renderer)
+
+    const capsule = renderer.root.findAll(
+      node => node.type === 'button' && node.props.className === 'dsh-md-tab-status-seg',
+    )
+    expect(capsule).toHaveLength(1)
+    await act(async () => {
+      capsule[0]!.props.onClick()
+      await Promise.resolve()
+    })
+    const markup = JSON.stringify(renderer.toJSON())
+    // The aggregate view spans devices; each row keeps its own device label.
+    expect(markup).toContain('ubuntu-dev')
+    expect(markup).toContain('macos-dev')
   })
 })

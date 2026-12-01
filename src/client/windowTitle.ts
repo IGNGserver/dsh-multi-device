@@ -21,7 +21,6 @@
  */
 import {
   encodeRemoteSessionId,
-  LOCAL_DEVICE_ID,
   type DeviceId,
   type DeviceView,
   type MultiDeviceSnapshot,
@@ -29,7 +28,11 @@ import {
 import { getClientServices } from './clientServices.ts'
 import type { MultiDeviceLocaleKey } from './locales.ts'
 import { clientStore, type MultiDeviceClientState } from './state.ts'
-import { formatTaskbarSummary, tallyTaskbarSessions, type TaskbarTranslate } from './taskbarSummary.ts'
+import {
+  formatTaskbarSummary,
+  resolveScopedTally,
+  type TaskbarTranslate,
+} from './taskbarSummary.ts'
 
 /** Shortest useful title; longer values are bounded to keep taskbars sane. */
 const MAX_TITLE_LENGTH = 300
@@ -76,9 +79,8 @@ export function resolveWindowTitle(input: WindowTitleInput): string | undefined 
  * The aggregate line for one snapshot, or `undefined` to leave the title alone.
  *
  * Reads only the Host-published projection, so a toggle flip or a device count
- * change repaints the title without any extra request. `all` (the default) is
- * the historical total; the optional `active` / `workspace` scopes only narrow
- * which Sessions feed the same pure counter.
+ * change repaints the title without any extra request. Scope resolution lives in
+ * {@link resolveScopedTally} because the OS app badge renders the same tally.
  */
 export function resolveTaskbarSummary(
   snapshot: MultiDeviceSnapshot,
@@ -87,24 +89,12 @@ export function resolveTaskbarSummary(
   workspaceSessionIds?: ReadonlySet<string>,
 ): string | undefined {
   if (snapshot.ui?.taskbarSummary !== true) return undefined
-  const scope = snapshot.ui.taskbarSummaryScope ?? 'all'
-  if (scope === 'all') {
-    return formatTaskbarSummary(tallyTaskbarSessions(snapshot), t)
-  }
-  const active = activeDeviceId === undefined
-    ? undefined
-    : snapshot.devices.find(device => device.id === activeDeviceId && device.enabled !== false)
-  const deviceId = active?.id ?? LOCAL_DEVICE_ID
-  if (scope === 'workspace' &&
-      workspaceSessionIds !== undefined && workspaceSessionIds.size > 0 &&
-      snapshot.attentionByDevice !== undefined) {
-    return formatTaskbarSummary(
-      tallyTaskbarSessions(snapshot, { deviceIds: new Set([deviceId]), sessionIds: workspaceSessionIds }),
-      t,
-    )
-  }
   return formatTaskbarSummary(
-    tallyTaskbarSessions(snapshot, { deviceIds: new Set([deviceId]) }),
+    resolveScopedTally({
+      snapshot,
+      ...(activeDeviceId === undefined ? {} : { activeDeviceId }),
+      ...(workspaceSessionIds === undefined ? {} : { workspaceSessionIds }),
+    }),
     t,
   )
 }

@@ -37,6 +37,7 @@ import React, { useEffect, useId, useState } from 'react'
 import { copyText } from './clipboard.ts'
 import { DshSelect } from './DshSelect.tsx'
 import {
+  type AppBadgeMetric,
   type DeviceId,
   type DeviceView,
   type SshConfigHostEntry,
@@ -743,6 +744,77 @@ export function MultiDeviceHubPanel({
             onChange={(value) => {
               if (value !== 'active' && value !== 'workspace' && value !== 'all') return
               void clientStore.setUiPreferences({ taskbarSummaryScope: value as TaskbarSummaryScope }).then((res) => {
+                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+              })
+            }}
+          />
+        </div>
+        <div className="dsh-md-pref-row">
+          <div className="dsh-md-pref-text">
+            <div className="dsh-md-pref-title">{t('appBadgeTitle')}</div>
+            <div className="dsh-md-pref-desc">{t('appBadgeDesc')}</div>
+          </div>
+          <Switch
+            checked={snapshot.ui?.appBadge === true}
+            label={t('appBadgeTitle')}
+            onChange={(enabled) => {
+              void clientStore.setUiPreferences({ appBadge: enabled }).then((res) => {
+                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+              })
+            }}
+          />
+        </div>
+        <div className="dsh-md-pref-row">
+          <div className="dsh-md-pref-text">
+            <div className="dsh-md-pref-title">{t('appBadgeMetricTitle')}</div>
+            <div className="dsh-md-pref-desc">{t('appBadgeMetricDesc')}</div>
+          </div>
+          <DshSelect
+            compact
+            ariaLabel={t('appBadgeMetricTitle')}
+            style={{ minWidth: 150 }}
+            disabled={snapshot.ui?.appBadge !== true}
+            value={snapshot.ui?.appBadgeMetric ?? 'unread'}
+            options={[
+              { value: 'unread', label: t('appBadgeMetricUnread') },
+              { value: 'actionable', label: t('appBadgeMetricActionable') },
+              { value: 'pending', label: t('appBadgeMetricPending') },
+              { value: 'running', label: t('appBadgeMetricRunning') },
+            ]}
+            onChange={(value) => {
+              if (value !== 'unread' && value !== 'pending' && value !== 'actionable' && value !== 'running') return
+              void clientStore.setUiPreferences({ appBadgeMetric: value as AppBadgeMetric }).then((res) => {
+                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+              })
+            }}
+          />
+        </div>
+        <div className="dsh-md-pref-row">
+          <div className="dsh-md-pref-text">
+            <div className="dsh-md-pref-title">{t('appBadgeDotTitle')}</div>
+            <div className="dsh-md-pref-desc">{t('appBadgeDotDesc')}</div>
+          </div>
+          <Switch
+            checked={snapshot.ui?.appBadgeDotForRunning !== false}
+            label={t('appBadgeDotTitle')}
+            disabled={snapshot.ui?.appBadge !== true || (snapshot.ui?.appBadgeMetric ?? 'unread') === 'running'}
+            onChange={(enabled) => {
+              void clientStore.setUiPreferences({ appBadgeDotForRunning: enabled }).then((res) => {
+                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+              })
+            }}
+          />
+        </div>
+        <div className="dsh-md-pref-row">
+          <div className="dsh-md-pref-text">
+            <div className="dsh-md-pref-title">{t('fleetSummaryTitle')}</div>
+            <div className="dsh-md-pref-desc">{t('fleetSummaryDesc')}</div>
+          </div>
+          <Switch
+            checked={snapshot.ui?.fleetSummary === true}
+            label={t('fleetSummaryTitle')}
+            onChange={(enabled) => {
+              void clientStore.setUiPreferences({ fleetSummary: enabled }).then((res) => {
                 if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
               })
             }}

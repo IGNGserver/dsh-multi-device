@@ -23,7 +23,13 @@
  * @module dsh-multi-device/client/taskbarSummary
  */
 import type { DeviceAttentionView } from '../attention.ts'
-import { decodeSessionId, type DeviceView } from '../contract.ts'
+import {
+  decodeSessionId,
+  LOCAL_DEVICE_ID,
+  type DeviceId,
+  type DeviceView,
+  type MultiDeviceSnapshot,
+} from '../contract.ts'
 import type { MultiDeviceLocaleKey } from './locales.ts'
 import { countableUnreadIds } from './unreadCounts.ts'
 
@@ -164,4 +170,41 @@ export function formatTaskbarSummary(tally: TaskbarTally, t: TaskbarTranslate): 
   return segments
     .map(({ category, count }) => t(SEGMENT_KEY[category]).replace('{count}', String(count)))
     .join(' ')
+}
+
+/** Inputs of the shared title/badge scope resolver. */
+export interface TaskbarTallyScopeInput {
+  readonly snapshot: MultiDeviceSnapshot
+  /** Device whose tab is on screen; `undefined` means 本机. */
+  readonly activeDeviceId?: DeviceId
+  /**
+   * Session IDs in the active conversation's workspace on the active device;
+   * only consulted by the `workspace` scope, and only when the Host publishes
+   * the attention projection the filter applies to.
+   */
+  readonly workspaceSessionIds?: ReadonlySet<string>
+}
+
+/**
+ * The tally the window title and the OS badge both render.
+ *
+ * One resolver means the two surfaces cannot disagree about which Sessions
+ * they count. The scope is a display preference (Settings → 任务汇总范围), so
+ * this doesn't look at `taskbarSummary.appBadge` toggles; callers decide
+ * whether they are enabled and simply format or badge the returned tally.
+ */
+export function resolveScopedTally(input: TaskbarTallyScopeInput): TaskbarTally {
+  const { snapshot, activeDeviceId, workspaceSessionIds } = input
+  const scope = snapshot.ui?.taskbarSummaryScope ?? 'all'
+  if (scope === 'all') return tallyTaskbarSessions(snapshot)
+  const active = activeDeviceId === undefined
+    ? undefined
+    : snapshot.devices.find(device => device.id === activeDeviceId && device.enabled !== false)
+  const deviceId = active?.id ?? LOCAL_DEVICE_ID
+  if (scope === 'workspace' &&
+      workspaceSessionIds !== undefined && workspaceSessionIds.size > 0 &&
+      snapshot.attentionByDevice !== undefined) {
+    return tallyTaskbarSessions(snapshot, { deviceIds: new Set([deviceId]), sessionIds: workspaceSessionIds })
+  }
+  return tallyTaskbarSessions(snapshot, { deviceIds: new Set([deviceId]) })
 }

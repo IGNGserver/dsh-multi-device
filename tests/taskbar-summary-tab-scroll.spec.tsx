@@ -25,6 +25,7 @@ import { TabScrollIndicator, type TabScrollIndicatorProps } from '../src/client/
 import {
   EMPTY_TALLY,
   formatTaskbarSummary,
+  resolveScopedTally,
   taskbarSegments,
   tallyTaskbarSessions,
 } from '../src/client/taskbarSummary.ts'
@@ -226,6 +227,35 @@ describe('window title', () => {
     expect(tallyTaskbarSessions(input, { deviceIds: new Set(['dev-1']) })).toEqual({ running: 1, pending: 0, unread: 0 })
     expect(formatTaskbarSummary({ running: 2, pending: 0, unread: 1 }, zhT))
       .toBe('2跑 1结')
+  })
+})
+
+describe('shared title/badge tally', () => {
+  it('resolves the tally even when the window-title toggle is off', () => {
+    // The OS badge has its own switch: it must be able to reuse the scope
+    // machinery without turning the title counter on.
+    const attentionByDevice = {
+      local: attention({ runningSessionIds: ['r'], unreadSessionIds: ['u'] }),
+    }
+    const snap = snapshot({ crossHostReadState: false, taskbarSummary: false }, attentionByDevice)
+    expect(resolveScopedTally({ snapshot: snap })).toEqual({ running: 1, pending: 0, unread: 1 })
+  })
+
+  it('applies the same active/workspace scopes the title uses', () => {
+    const attentionByDevice = {
+      local: attention({ unreadSessionIds: ['u1'] }),
+      'dev-1': attention({ runningSessionIds: ['md~dev-1~r'] }),
+    }
+    const active = {
+      ...snapshot({
+        crossHostReadState: false,
+        taskbarSummary: false,
+        taskbarSummaryScope: 'active' as const,
+      }, attentionByDevice),
+      devices: [device({ id: DeviceId('dev-1') })],
+    }
+    expect(resolveScopedTally({ snapshot: active, activeDeviceId: DeviceId('dev-1') }))
+      .toEqual({ running: 1, pending: 0, unread: 0 })
   })
 })
 

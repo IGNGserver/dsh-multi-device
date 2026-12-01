@@ -99,6 +99,12 @@ export interface DiagnosticsClientReport {
     readonly snapshotAgeMs?: number;
     /** Whether the page's EventSource is currently open. */
     readonly sseOpen?: boolean;
+    /**
+     * Last OS app-badge request this page made: `unsupported` / `insecure` /
+     * `idle` / `dot` / `count:N` / `error`. Badge APIs report no display result,
+     * so this is the only evidence for "why is the Dock badge missing".
+     */
+    readonly appBadge?: string;
 }
 /** One device row of the Diagnostics report. */
 export interface DiagnosticsDevice {

@@ -13,6 +13,7 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:
 import { constants as zlibConstants, createGzip, gzipSync, type Gzip } from 'node:zlib'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
+  AppBadgeMetric,
   DeviceId,
   DeviceView,
   MultiDeviceSnapshot,
@@ -20,6 +21,7 @@ import type {
   UpsertDeviceInput,
 } from './contract.ts'
 import {
+  APP_BADGE_METRICS,
   NATIVE_CANARY_AGENT_TEAM_PLUGIN,
   nativeAgentTeamCanaryMissing,
   nativePageCapabilityGaps,
@@ -295,9 +297,14 @@ export function validateControlPlanePayload(request: ControlPlaneRequest): void 
     case 'upsertDevice': case 'testDevice': validateDeviceInput(payload); break
     case 'setUiPreferences':
       payloadBoolean(payload, 'crossHostReadState'); payloadBoolean(payload, 'crossHostUiState'); payloadBoolean(payload, 'taskbarSummary')
+      payloadBoolean(payload, 'appBadge'); payloadBoolean(payload, 'appBadgeDotForRunning'); payloadBoolean(payload, 'fleetSummary')
       if (payload.taskbarSummaryScope !== undefined &&
           payload.taskbarSummaryScope !== 'all' && payload.taskbarSummaryScope !== 'active' && payload.taskbarSummaryScope !== 'workspace') {
         throw new Error('taskbarSummaryScope must be "all", "active" or "workspace"')
+      }
+      if (payload.appBadgeMetric !== undefined &&
+          !(APP_BADGE_METRICS as readonly unknown[]).includes(payload.appBadgeMetric)) {
+        throw new Error(`appBadgeMetric must be one of ${APP_BADGE_METRICS.join(', ')}`)
       }
       if (payload.maxKeepAlivePages !== undefined && (!Number.isInteger(payload.maxKeepAlivePages) || (payload.maxKeepAlivePages as number) < 1 || (payload.maxKeepAlivePages as number) > 12)) {
         throw new Error('maxKeepAlivePages must be an optional integer from 1 to 12')
@@ -339,6 +346,12 @@ export interface DiagnosticsClientReport {
   readonly snapshotAgeMs?: number
   /** Whether the page's EventSource is currently open. */
   readonly sseOpen?: boolean
+  /**
+   * Last OS app-badge request this page made: `unsupported` / `insecure` /
+   * `idle` / `dot` / `count:N` / `error`. Badge APIs report no display result,
+   * so this is the only evidence for "why is the Dock badge missing".
+   */
+  readonly appBadge?: string
 }
 
 /** One device row of the Diagnostics report. */
@@ -475,6 +488,7 @@ export function readDiagnosticsClientReport(raw: unknown): DiagnosticsClientRepo
       ? { snapshotAgeMs: optionalNumber(record.snapshotAgeMs) }
       : {}),
     ...(typeof record.sseOpen === 'boolean' ? { sseOpen: record.sseOpen } : {}),
+    ...(optionalString(record.appBadge) !== undefined ? { appBadge: optionalString(record.appBadge) } : {}),
   }
   return Object.keys(report).length === 0 ? undefined : report
 }
@@ -699,6 +713,19 @@ export class MultiDeviceControlPlane {
               : {}),
             ...(payload.taskbarSummaryScope === 'all' || payload.taskbarSummaryScope === 'active' || payload.taskbarSummaryScope === 'workspace'
               ? { taskbarSummaryScope: payload.taskbarSummaryScope }
+              : {}),
+            ...(typeof payload.appBadge === 'boolean'
+              ? { appBadge: payload.appBadge }
+              : {}),
+            ...(typeof payload.appBadgeMetric === 'string' &&
+                (APP_BADGE_METRICS as readonly string[]).includes(payload.appBadgeMetric)
+              ? { appBadgeMetric: payload.appBadgeMetric as AppBadgeMetric }
+              : {}),
+            ...(typeof payload.appBadgeDotForRunning === 'boolean'
+              ? { appBadgeDotForRunning: payload.appBadgeDotForRunning }
+              : {}),
+            ...(typeof payload.fleetSummary === 'boolean'
+              ? { fleetSummary: payload.fleetSummary }
               : {}),
             ...(typeof payload.maxKeepAlivePages === 'number'
               ? { maxKeepAlivePages: payload.maxKeepAlivePages }

@@ -33,7 +33,9 @@ import {
 import { clientStore } from './state.ts'
 import { installLocalUiStateSync } from './uiState.ts'
 import { adoptMultiDeviceStyles } from './styles.ts'
-import { installWindowTitle } from './windowTitle.ts'
+import { installAppBadge, normalizeAppBadgeMetric, type AppBadgeTarget } from './appBadge.ts'
+import { resolveScopedTally } from './taskbarSummary.ts'
+import { activeWorkspaceSessionIds, installWindowTitle } from './windowTitle.ts'
 
 export const SETTINGS_SECTION_ID = 'multi-device'
 /** Retained alias for backwards compatibility with external callers. */
@@ -210,6 +212,28 @@ function applyClient(ctx: ClientContextLike): void {
     try { return ctx.locale.bind?.(LOCALE_NS) ?? translateFallback } catch { return translateFallback }
   }
   ctx.effect(() => installWindowTitle(getTranslate()), 'dsh-multi-device: window title')
+  // The OS badge renders the same scoped tally as the title; on macOS the Dock
+  // bubble is the only aggregate a user can see while the window is closed.
+  ctx.effect(() => installAppBadge({
+    getTarget: (): AppBadgeTarget => {
+      const state = clientStore.getSnapshot()
+      const ui = state.snapshot.ui
+      const workspaceSessionIds = activeWorkspaceSessionIds(state)
+      return {
+        preferences: {
+          enabled: ui?.appBadge === true,
+          metric: normalizeAppBadgeMetric(ui?.appBadgeMetric),
+          dotForRunning: ui?.appBadgeDotForRunning !== false,
+        },
+        tally: resolveScopedTally({
+          snapshot: state.snapshot,
+          ...(state.activeNativeDeviceId === undefined ? {} : { activeDeviceId: state.activeNativeDeviceId }),
+          ...(workspaceSessionIds === undefined ? {} : { workspaceSessionIds }),
+        }),
+      }
+    },
+    subscribe: listener => clientStore.subscribe(listener),
+  }), 'dsh-multi-device: app badge')
   const handleOpenSettings = (): void => { openSettingsSection(ctx, SETTINGS_SECTION_ID) }
 
   // Publish DSH's Session store and navigation surface to the device UI.
