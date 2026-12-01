@@ -26,7 +26,7 @@ import {
   nativePageVersionDrift,
   sanitizeWorkspaceViewState,
 } from './contract.ts'
-import type { DeviceRegistry } from './host/registry.ts'
+import type { DeviceRegistry, DeviceStorageHealth } from './host/registry.ts'
 
 export const MULTI_DEVICE_API_PATH = '/multi-device/api'
 export const MULTI_DEVICE_EVENTS_PATH = '/multi-device/events'
@@ -433,6 +433,11 @@ export interface MultiDeviceDiagnostics {
   /** Session identities and categories only; no conversation content or credentials. */
   readonly attentionByDevice?: MultiDeviceSnapshot['attentionByDevice']
   readonly client?: DiagnosticsClientReport
+  /**
+   * Local storage paths and lock-file health (owner PID, age, stale flag).
+   * Paths and lock metadata only; never device documents, secrets or cookies.
+   */
+  readonly storage?: DeviceStorageHealth
 }
 
 function optionalNumber(value: unknown): number | undefined {
@@ -484,6 +489,7 @@ export function buildDiagnostics(
   snapshot: MultiDeviceSnapshot,
   client?: DiagnosticsClientReport,
   now = Date.now(),
+  storage?: DeviceStorageHealth,
 ): MultiDeviceDiagnostics {
   const devices: DiagnosticsDevice[] = snapshot.devices.map(device => {
     const pageWarnings = nativePageWarnings(device)
@@ -543,6 +549,7 @@ export function buildDiagnostics(
     devices,
     ...(snapshot.attentionByDevice !== undefined ? { attentionByDevice: snapshot.attentionByDevice } : {}),
     ...(client !== undefined ? { client } : {}),
+    ...(storage !== undefined ? { storage } : {}),
   }
 }
 
@@ -573,6 +580,8 @@ export class MultiDeviceControlPlane {
             value: buildDiagnostics(
               this.registry.snapshot(clientId),
               readDiagnosticsClientReport(payload.client),
+              Date.now(),
+              this.registry.storageHealth(),
             ),
           }
 

@@ -232,6 +232,42 @@ function createFailure(path: string, error: unknown): Error {
   return new Error(`Cannot create storage lock at ${path}: ${detail}`)
 }
 
+/** Read-only lock state for diagnostics; never recovers, creates or deletes. */
+export interface StorageLockInspection {
+  readonly path: string
+  readonly present: boolean
+  readonly readable: boolean
+  readonly stale: boolean
+  readonly ownerPid?: number
+  readonly hostname?: string
+  readonly createdAt?: number
+  readonly ageMs?: number
+}
+
+/**
+ * Describe one lock file without touching it.
+ *
+ * `stale` uses the same continuation rules as recovery, so a support report says
+ * exactly whether the next write would self-heal or fail. A lock that cannot be
+ * parsed is reported as present but unreadable, never as stale: it is only
+ * cleared after a human confirms that no writer exists.
+ */
+export function inspectStorageLock(path: string): StorageLockInspection {
+  const current = readSync(path)
+  if (current === null) return { path, present: false, readable: false, stale: false }
+  if (current === undefined) return { path, present: true, readable: false, stale: false }
+  return {
+    path,
+    present: true,
+    readable: true,
+    stale: deadLocalOwner(current),
+    ownerPid: current.pid,
+    hostname: current.hostname,
+    createdAt: current.createdAt,
+    ageMs: Math.max(0, Date.now() - current.createdAt),
+  }
+}
+
 export interface StorageLockSweepResult {
   readonly path: string
   readonly action: 'absent' | 'recovered' | 'busy'

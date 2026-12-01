@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import {
   acquireStorageLock,
   acquireStorageLockAsync,
+  inspectStorageLock,
   setPidStartedAtProbe,
   sweepStorageLock,
 } from '../src/host/storage-lock.ts'
@@ -195,3 +196,28 @@ describe('activation sweep', () => {
     expect(readdirSync(dirname(path))).toEqual([])
   })
 })
+
+describe('lock inspection', () => {
+  it('reports absent, live and stale locks without touching them', () => {
+    const path = lockPath()
+    expect(inspectStorageLock(path)).toMatchObject({ path, present: false, readable: false, stale: false })
+
+    writeLock(path, { createdAt: Date.now() - 11 * 60_000 })
+    const stale = inspectStorageLock(path)
+    expect(stale).toMatchObject({ path, present: true, readable: true, stale: true, ownerPid: process.pid })
+    expect(stale.ageMs).toBeGreaterThan(10 * 60_000)
+    // Inspection must never recover the lock it is describing.
+    expect(existsSync(path)).toBe(true)
+
+    writeLock(path)
+    expect(inspectStorageLock(path)).toMatchObject({ present: true, readable: true, stale: false })
+  })
+
+  it('reports unreadable locks as present but never stale', () => {
+    const path = lockPath()
+    writeFileSync(path, 'fixture-lock')
+    expect(inspectStorageLock(path)).toMatchObject({ present: true, readable: false, stale: false })
+    expect(readFileSync(path, 'utf8')).toBe('fixture-lock')
+  })
+})
+

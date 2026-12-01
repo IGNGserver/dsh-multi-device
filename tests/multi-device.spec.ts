@@ -2786,6 +2786,12 @@ describe('0c. Native bar geometry & diagnostics', () => {
       snapshot,
       { innerWidth: 1240, barWidth: 2000, barClampedWidth: 1240, compact: false },
       42,
+      {
+        dataFile: '/tmp/profile/plugins/dsh-multi-device/devices.json',
+        secretsFile: '/tmp/profile/plugins/dsh-multi-device/secrets.json',
+        dataLock: { path: '/tmp/profile/plugins/dsh-multi-device/devices.json.lock', present: true, readable: true, stale: true, ownerPid: 802, hostname: 'mac-pro.local', createdAt: 1, ageMs: 3_600_000 },
+        secretsLock: { path: '/tmp/profile/plugins/dsh-multi-device/secrets.json.lock', present: false, readable: false, stale: false },
+      },
     )
     expect(diagnostics.kind).toBe('dsh-multi-device/diagnostics')
     expect(diagnostics.generatedAt).toBe(42)
@@ -2801,6 +2807,8 @@ describe('0c. Native bar geometry & diagnostics', () => {
     expect(diagnostics.devices[1]?.lastError).toContain('Connection refused')
     expect(diagnostics.devices[0]?.catalogStale).toBe(false)
     expect(diagnostics.client?.barClampedWidth).toBe(1240)
+    expect(diagnostics.storage?.dataLock).toMatchObject({ present: true, stale: true, ownerPid: 802 })
+    expect(diagnostics.storage?.secretsLock.present).toBe(false)
   })
 
   it('echoes a diagnostics request through the control plane', async () => {
@@ -2832,6 +2840,9 @@ describe('0c. Native bar geometry & diagnostics', () => {
       expect(value).not.toHaveProperty('logicalWorkspaces')
       expect(value.client?.innerWidth).toBe(1240)
       expect(value.client?.compact).toBe(true)
+      expect(value.storage?.dataFile).toBe(join(dir, 'devices.json'))
+      expect(value.storage?.dataLock).toMatchObject({ present: false, readable: false, stale: false })
+      expect(value.storage?.secretsLock.present).toBe(false)
     } finally {
       registry.dispose()
     }

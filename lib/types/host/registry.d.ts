@@ -1,6 +1,7 @@
 import { type DeviceAuthState, type DeviceCatalogCache, type DeviceConfig, DeviceId, type DeviceView, type MultiDeviceSnapshot, type MultiDeviceUiPreferences, type SshKeyEntry, type TaskbarSummaryScope, type UpsertDeviceInput, type WorkspaceViewState } from '../contract.ts';
 import { type DeviceAttentionView, type SessionAttentionFact } from '../attention.ts';
 import { DeviceAuthManager } from './auth.ts';
+import { type StorageLockInspection } from './storage-lock.ts';
 import { NativeProxyManager } from './native-proxy.ts';
 import { RemoteDeviceClient } from './remote-client.ts';
 /**
@@ -40,8 +41,16 @@ export interface LocalHostProvider {
      */
     readonly localSubagentSessionIds?: () => readonly string[];
 }
+/** Read-only storage/lock health included in the Diagnostics report. */
+export interface DeviceStorageHealth {
+    readonly dataFile: string;
+    readonly secretsFile: string;
+    readonly dataLock: StorageLockInspection;
+    readonly secretsLock: StorageLockInspection;
+}
 export declare class DeviceRegistry {
     private readonly dataFilePath;
+    private readonly secretsFilePath;
     private readonly localHost;
     private readonly options;
     readonly authManager: DeviceAuthManager;
@@ -392,6 +401,14 @@ export declare class DeviceRegistry {
     private persistNativeProxyPort;
     private withNativePane;
     startAll(): void;
+    /**
+     * Read-only storage health for support reports.
+     *
+     * Returns paths and the state of both lock files; never repairs a lock, never
+     * reads document contents. `stale` mirrors what the next write would recover,
+     * so a "Storage is busy" report can be diagnosed without stopping the Host.
+     */
+    storageHealth(): DeviceStorageHealth;
     dispose(): void;
     client(deviceId: DeviceId): RemoteDeviceClient | undefined;
     clientList(): RemoteDeviceClient[];
