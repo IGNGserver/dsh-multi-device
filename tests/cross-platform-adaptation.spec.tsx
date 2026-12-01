@@ -40,7 +40,7 @@ import {
   resetSshControlPathCacheForTest,
   resolveSshControlPath,
   setSshSpawn,
-  sshControlMultiplexArgs,
+  sshExecMultiplexArgs,
 } from '../src/host/tunnel.ts'
 import { MultiDeviceControlPlane } from '../src/runtime.ts'
 
@@ -381,7 +381,7 @@ describe('6. Cross-platform SSH ControlPath, windowsHide, and key permission che
       expect(statSync(dirname(resolved!)).mode & 0o777).toBe(0o700)
 
       resetSshControlPathCacheForTest()
-      const muxArgs = sshControlMultiplexArgs()
+      const muxArgs = sshExecMultiplexArgs()
       const controlPathArg = muxArgs.find(arg => arg.startsWith('ControlPath='))
       expect(controlPathArg).toBeDefined()
       const template = controlPathArg!.slice('ControlPath='.length)

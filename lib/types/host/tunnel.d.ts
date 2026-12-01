@@ -40,14 +40,19 @@ export declare function resolveSshControlPath(options?: {
 export declare function resetSshControlPathCacheForTest(): void;
 /**
  * Return OpenSSH multiplexing CLI flags (`ControlMaster=auto`, `ControlPersist=60`,
- * `ControlPath=...`) on POSIX platforms so `execSshCommand` (credential read /
- * cross-Host sync) and `SshTunnel` share a single authenticated SSH connection.
+ * `ControlPath=...`) on POSIX platforms for **short-lived** commands only
+ * (`execSshCommand`: credential read / cross-Host sync / probe).
+ *
+ * Never use these flags for the long-lived `SshTunnel` connection: a persist
+ * master owns the port forward and daemonizes itself, so the spawned foreground
+ * process exits 0 while the tunnel is up and killing it cannot close the
+ * forward. See {@link buildSystemSshArgs}.
  *
  * Uses `%C` (40-char SHA-1 of `%l%h%p%r`) inside a private `0700` per-UID temp dir
  * verified to stay below macOS's 104B / Linux's 108B `sun_path` limits after
  * `%C` expansion and OpenSSH's bind suffix.
  */
-export declare function sshControlMultiplexArgs(): string[];
+export declare function sshExecMultiplexArgs(): string[];
 export interface TunnelStatus {
     readonly state: TunnelState;
     readonly localPort?: number;
@@ -139,6 +144,20 @@ export declare class SshTunnel {
     private openWithSystemSsh;
     private openWithSsh2;
 }
+/**
+ * Wait until the spawned `ssh` exposes the local forward.
+ *
+ * Exit codes are handled explicitly: a non-zero exit or spawn error fails at
+ * once, while exit 0 gets a short grace period. Some OpenSSH builds hand a
+ * persistent master the forward and let the foreground client exit 0 before the
+ * port is dialable; treating that exit as failure rejected working tunnels.
+ */
+export declare function waitForLocalForwardReady(proc: ChildProcess, port: number, timeoutMs: number): Promise<{
+    ok: true;
+} | {
+    ok: false;
+    error: string;
+}>;
 /**
  * Verify an in-process `ssh2` host key against the user's `known_hosts`.
  *

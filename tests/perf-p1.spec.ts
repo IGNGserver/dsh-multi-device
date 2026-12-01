@@ -25,7 +25,7 @@ import {
   buildSystemSshArgs,
   execSshCommand,
   setSshSpawn,
-  sshControlMultiplexArgs,
+  sshExecMultiplexArgs,
 } from '../src/host/tunnel.ts'
 
 const cleanups: (() => Promise<void> | void)[] = []
@@ -261,9 +261,9 @@ describe('Phase P1 optimizations', () => {
     expect(draftEvents.at(-1)).toEqual({ deviceId: DeviceId('dev-bridge'), dirty: false, clientId: 'tab-1' })
   })
 
-  it('configures POSIX SSH ControlMaster multiplexing and drains execSshCommand promptly when mux master holds stdio open', async () => {
+  it('multiplexes short exec commands, keeps tunnels on their own connection, and drains exec stdout when a mux master holds it open', async () => {
     if (process.platform !== 'win32') {
-      const muxArgs = sshControlMultiplexArgs()
+      const muxArgs = sshExecMultiplexArgs()
       expect(muxArgs).toContain('ControlMaster=auto')
       expect(muxArgs).toContain('ControlPersist=60')
       const controlPathArg = muxArgs.find(arg => arg.startsWith('ControlPath='))
@@ -273,8 +273,13 @@ describe('Phase P1 optimizations', () => {
       const mode = statSync(dirname(socketTemplate)).mode & 0o777
       expect(mode).toBe(0o700)
 
+      // A tunnel must own its ssh process: a ControlPersist master would fork
+      // into the background, own the forward and make the foreground exit 0.
       const tunnelArgs = buildSystemSshArgs({ kind: 'ssh', host: 'gpu-dev' }, 41234)
-      expect(tunnelArgs).toContain('ControlMaster=auto')
+      expect(tunnelArgs).toContain('ControlMaster=no')
+      expect(tunnelArgs).not.toContain('ControlMaster=auto')
+      expect(tunnelArgs.join(' ')).not.toContain('ControlPersist=60')
+      expect(tunnelArgs.join(' ')).not.toContain('ControlPath=')
     }
 
     // Simulate OpenSSH spawning a background ControlPersist master that inherits stdout/stderr

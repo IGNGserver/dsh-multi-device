@@ -92,7 +92,7 @@ dsh plugin --profile web remove dsh-multi-device
 
    首次主机指纹需通过可信渠道核实并登记到 `known_hosts`，不要用 `StrictHostKeyChecking=no` 绕过。缺少 `ssh` 时安装系统 OpenSSH 客户端（Windows 启用 OpenSSH Client），确保 Host 进程的 PATH 能找到 `ssh` / `ssh-keygen`，配置 SSH agent，重启 Host 后再试；插件会报可操作错误，不会隐式安装/回退到 ssh2。
 2. 在远端启动 `dsh web`，保持环回监听；本地插件经 SSH 隧道访问它，不需要暴露公网端口。
-3. 打开 **设置 → 多设备**（或插件管理器中的本插件配置页），添加 SSH 设备；可导入 Host 的 `~/.ssh/config` 别名，填写 SSH 主机并测试连接。私钥、Agent、Keychain、ProxyJump / ProxyCommand 均由 Host 的系统 SSH 处理；隧道强制 `StrictHostKeyChecking=yes`，转发目标只允许远端 `127.0.0.1`、`localhost`、`::1`。
+3. 打开 **设置 → 多设备**（或插件管理器中的本插件配置页），添加 SSH 设备；可导入 Host 的 `~/.ssh/config` 别名，填写 SSH 主机并测试连接。私钥、Agent、Keychain、ProxyJump / ProxyCommand 均由 Host 的系统 SSH 处理；隧道强制 `StrictHostKeyChecking=yes`，转发目标只允许远端 `127.0.0.1`、`localhost`、`::1`。长连接隧道独占自己的 SSH 连接（`ControlMaster=no`），只有读取凭据、探针等短命令才复用 `ControlPersist` 主连接；否则 OpenSSH 会把 master 转到后台、由它持有转发，前台进程退出 0 会被误判为“ssh exited early”，teardown 也关不掉真正的转发。
 4. 默认开启“通过 SSH 读取远端凭据”：SSH 只读远端 `$DSH_HOME/.credentials.yaml`，本地只保存签发的 Cookie，不保存远端签名密钥。共享远端或不授权读取时关闭该项，改用启动 Token / 启动链接兑换或显式凭据。SSH 成功而凭据读取失败不是 SSH 密钥错误；旧缓存失效后可能需要重新认证。不要在 Issue 中粘贴启动链接或 Token。
 5. 顶部会出现常驻的 `[本机][设备…]` 标签条：点设备标签即打开该机器的完整 DSH 页面，点 `本机` 回到本地页面。切换只隐藏不重载，保活不丢会话与草稿。
 
