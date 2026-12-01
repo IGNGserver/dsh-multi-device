@@ -102,14 +102,19 @@ export function resetSshControlPathCacheForTest(): void {
 
 /**
  * Return OpenSSH multiplexing CLI flags (`ControlMaster=auto`, `ControlPersist=60`,
- * `ControlPath=...`) on POSIX platforms so `execSshCommand` (credential read /
- * cross-Host sync) and `SshTunnel` share a single authenticated SSH connection.
+ * `ControlPath=...`) on POSIX platforms for **short-lived** commands only
+ * (`execSshCommand`: credential read / cross-Host sync / probe).
+ *
+ * Never use these flags for the long-lived `SshTunnel` connection: a persist
+ * master owns the port forward and daemonizes itself, so the spawned foreground
+ * process exits 0 while the tunnel is up and killing it cannot close the
+ * forward. See {@link buildSystemSshArgs}.
  *
  * Uses `%C` (40-char SHA-1 of `%l%h%p%r`) inside a private `0700` per-UID temp dir
  * verified to stay below macOS's 104B / Linux's 108B `sun_path` limits after
  * `%C` expansion and OpenSSH's bind suffix.
  */
-export function sshControlMultiplexArgs(): string[] {
+export function sshExecMultiplexArgs(): string[] {
   if (process.platform === 'win32') return []
   if (cachedSshControlPath === undefined) {
     cachedSshControlPath = resolveSshControlPath()
@@ -152,6 +157,13 @@ function spawn(command: string, args: readonly string[], options: SpawnOptions):
 const BACKOFF_BASE_MS = 600
 const BACKOFF_MAX_MS = 15_000
 const READY_TIMEOUT_MS = 15_000
+/**
+ * How long a readiness probe keeps trying the local port after `ssh` exited 0.
+ * A tunnel that handed its forward to a daemonized ControlPersist master still
+ * works, so exit 0 alone is not proof of failure; a plain failed connection is
+ * reported without this grace because non-zero exits fail immediately.
+ */
+const EXIT_ZERO_GRACE_MS = 750
 const KEEPALIVE_INTERVAL_SEC = 15
 
 export const MAX_CONCURRENT_SSH_HANDSHAKES = 4
@@ -291,7 +303,12 @@ export function buildSystemSshArgs(
     '-o', 'ServerAliveCountMax=3',
     '-o', 'ConnectTimeout=10',
     '-o', strictHostKeyCheckingArg(),
-    ...sshControlMultiplexArgs(),
+    // The tunnel must own its connection. With `ControlMaster=auto` +
+    // `ControlPersist`, OpenSSH forks the persist master into the background
+    // after binding the forward and the foreground process exits 0: the
+    // readiness probe then reports "ssh exited early with code 0" for a working
+    // tunnel, and `teardown()` kills a process that no longer owns the forward.
+    '-o', 'ControlMaster=no',
     ...(transport.compress === true
       ? ['-o', 'Compression=yes']
       : transport.compress === false
@@ -365,7 +382,7 @@ export async function execSshCommand(
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=6',
     '-o', strictHostKeyCheckingArg(),
-    ...sshControlMultiplexArgs(),
+    ...sshExecMultiplexArgs(),
     ...(transport.compress === true
       ? ['-o', 'Compression=yes']
       : transport.compress === false
@@ -999,13 +1016,22 @@ export class SshTunnel {
   }
 }
 
-async function waitForLocalForwardReady(
+/**
+ * Wait until the spawned `ssh` exposes the local forward.
+ *
+ * Exit codes are handled explicitly: a non-zero exit or spawn error fails at
+ * once, while exit 0 gets a short grace period. Some OpenSSH builds hand a
+ * persistent master the forward and let the foreground client exit 0 before the
+ * port is dialable; treating that exit as failure rejected working tunnels.
+ */
+export async function waitForLocalForwardReady(
   proc: ChildProcess,
   port: number,
   timeoutMs: number,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const deadline = Date.now() + timeoutMs
   let exited: { code: number | null; error?: Error } | undefined
+  let exitedAt: number | undefined
   const onExit = (code: number | null): void => { exited = { code } }
   const onError = (error: Error): void => { exited = { code: null, error } }
   proc.once('exit', onExit)
@@ -1013,19 +1039,30 @@ async function waitForLocalForwardReady(
 
   try {
     let pollDelayMs = 10
-    while (Date.now() < deadline) {
+    while (true) {
+      const now = Date.now()
       if (exited !== undefined) {
-        return {
-          ok: false,
-          error: exited.error?.message ?? `ssh exited early with code ${String(exited.code)}`,
+        if (exited.error !== undefined) {
+          return { ok: false, error: exited.error.message }
         }
+        if (exited.code !== 0) {
+          return { ok: false, error: `ssh exited early with code ${String(exited.code)}` }
+        }
+        exitedAt ??= now
+        if (now - exitedAt > EXIT_ZERO_GRACE_MS || now >= deadline) {
+          return {
+            ok: false,
+            error: 'ssh exited with code 0 before the local port forward became reachable; '
+              + 'check ControlMaster/ControlPersist settings for this host',
+          }
+        }
+      } else if (now >= deadline) {
+        return { ok: false, error: 'timed out waiting for SSH local port forward' }
       }
-      const reachable = await tryTcpConnect(port, 200)
-      if (reachable) return { ok: true }
+      if (await tryTcpConnect(port, 200)) return { ok: true }
       await new Promise(r => setTimeout(r, pollDelayMs))
       pollDelayMs = Math.min(120, pollDelayMs * 2)
     }
-    return { ok: false, error: 'timed out waiting for SSH local port forward' }
   } finally {
     proc.removeListener('exit', onExit)
     proc.removeListener('error', onError)
