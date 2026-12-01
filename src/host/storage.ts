@@ -211,15 +211,67 @@ export class JsonSnapshotFile {
   }
 }
 
+/** Launcher facts a Host may expose as the Cordis `profileContext` service. */
+export interface ProfileDirectoryHint {
+  readonly name?: string
+  readonly dir?: string
+}
+
+/**
+ * Read the optional `profileContext` service into a plain hint.
+ *
+ * DSH provides it for profile launches (Desktop/Web); older or standalone
+ * hosts may not, so callers fall back to `DSH_PROFILE_DIR` and the legacy
+ * `standalone` default instead of failing.
+ */
+export function profileHintFromService(value: unknown): ProfileDirectoryHint | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const name = typeof record.name === 'string' && record.name !== '' ? record.name : undefined
+  const dir = typeof record.dir === 'string' && record.dir !== '' ? record.dir : undefined
+  return name === undefined && dir === undefined ? undefined : { ...(name !== undefined ? { name } : {}), ...(dir !== undefined ? { dir } : {}) }
+}
+
+/**
+ * Resolve the Profile storage with launcher facts first: the `profileContext`
+ * service describes the Profile this Host actually loaded, while the
+ * `DSH_PROFILE*` variables are only injected into shell-tool executions and are
+ * therefore usually absent from the Host process. When neither exists, keep the
+ * historical `standalone` fallback so standalone/headless hosts keep their data.
+ */
+export function resolveProfileStorage(
+  home: string,
+  profileContext: ProfileDirectoryHint | undefined,
+  environment: { readonly profileDir?: string; readonly profile?: string } = {},
+): { dataFile: string; secretsFile: string } {
+  return resolvePluginStorage(
+    home,
+    profileContext?.dir ?? environment.profileDir,
+    profileContext?.name ?? environment.profile,
+  )
+}
+
 /** Each Profile owns its state. Legacy shared data is copied, never moved. */
 export function resolvePluginStorage(home: string, profileDir?: string, profile = 'standalone'):
   { dataFile: string; secretsFile: string } {
   const dir = join(profileDir || join(home, 'profiles', profile), 'plugins', 'dsh-multi-device')
   const targets = { dataFile: join(dir, 'devices.json'), secretsFile: join(dir, 'secrets.json') }
-  const legacy = [
+  // Older releases resolved a missing Profile to `standalone`, so a Desktop/Web
+  // Profile on this machine may already have state there. Copy it once into the
+  // real Profile (never move, never overwrite), keeping each Profile's own
+  // hostId. When the resolved directory IS that fallback, there is nothing to
+  // migrate and a self-copy must not be attempted.
+  const sharedFallbackDir = join(home, 'profiles', 'standalone', 'plugins', 'dsh-multi-device')
+  const legacy: Array<readonly [string, string]> = [
     [targets.dataFile, join(home, 'plugins', 'dsh-multi-device.json')],
     [targets.secretsFile, join(home, 'plugins', 'dsh-multi-device-secrets.json')],
-  ] as const
+  ]
+  if (dir !== sharedFallbackDir) {
+    legacy.push(
+      [targets.dataFile, join(sharedFallbackDir, 'devices.json')],
+      [targets.secretsFile, join(sharedFallbackDir, 'secrets.json')],
+    )
+  }
   for (const [target, source] of legacy) {
     if (existsSync(target) || !existsSync(source)) continue
     const sourceFile = new JsonSnapshotFile(source, value => value.version === 1 &&

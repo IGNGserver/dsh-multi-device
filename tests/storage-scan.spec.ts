@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
-import { JsonSnapshotFile, resolvePluginStorage } from '../src/host/storage.ts'
+import { JsonSnapshotFile, profileHintFromService, resolvePluginStorage, resolveProfileStorage } from '../src/host/storage.ts'
 import { buildReadSharedStateCommand, buildWriteSharedStateCommand, parseSharedReadDocument } from '../src/host/shared-state.ts'
 import { DeviceRegistry } from '../src/host/registry.ts'
 import { DeviceId } from '../src/contract.ts'
@@ -167,3 +167,64 @@ describe.skipIf(process.platform === 'win32')('shared-state writes', () => {
     expect(readdirSync(`${path}.hosts`).sort()).toEqual(['host-a.json', 'host-b.json'])
   })
 })
+
+describe('Profile storage resolution', () => {
+  it('prefers the launcher profile context over shell-only environment variables', () => {
+    const home = temp()
+    const fromContext = resolveProfileStorage(
+      home,
+      { name: 'desktop', dir: join(home, 'profiles/desktop') },
+      { profileDir: join(home, 'profiles/web'), profile: 'web' },
+    )
+    expect(fromContext.dataFile).toBe(join(home, 'profiles/desktop/plugins/dsh-multi-device/devices.json'))
+    expect(fromContext.secretsFile).toBe(join(home, 'profiles/desktop/plugins/dsh-multi-device/secrets.json'))
+  })
+
+  it('falls back to DSH_PROFILE* and then to the standalone legacy layout', () => {
+    const home = temp()
+    const fromEnv = resolveProfileStorage(home, undefined, { profileDir: join(home, 'profiles/web') })
+    expect(fromEnv.dataFile).toBe(join(home, 'profiles/web/plugins/dsh-multi-device/devices.json'))
+    const standalone = resolveProfileStorage(home, undefined, {})
+    expect(standalone.dataFile).toBe(join(home, 'profiles/standalone/plugins/dsh-multi-device/devices.json'))
+  })
+
+  it('reads only complete profile hints from the service value', () => {
+    expect(profileHintFromService(undefined)).toBeUndefined()
+    expect(profileHintFromService(null)).toBeUndefined()
+    expect(profileHintFromService('desktop')).toBeUndefined()
+    expect(profileHintFromService({ name: '', dir: '' })).toBeUndefined()
+    expect(profileHintFromService({ name: 'desktop', dir: '/tmp/p', extra: 1 })).toEqual({ name: 'desktop', dir: '/tmp/p' })
+  })
+
+  it('copies the previous standalone fallback into a real Profile exactly once', () => {
+    const home = temp()
+    const shared = join(home, 'profiles/standalone/plugins/dsh-multi-device')
+    mkdirSync(shared, { recursive: true })
+    writeFileSync(join(shared, 'devices.json'), JSON.stringify({
+      version: 1, hostId: 'shared-host', devices: [{ id: 'kept' }], ui: {},
+    }))
+    writeFileSync(join(shared, 'secrets.json'), JSON.stringify({ version: 1, secrets: { kept: { value: 1 } } }))
+
+    const desktop = resolveProfileStorage(home, { name: 'desktop', dir: join(home, 'profiles/desktop') })
+    expect(desktop.dataFile).toBe(join(home, 'profiles/desktop/plugins/dsh-multi-device/devices.json'))
+    const data = new JsonSnapshotFile(desktop.dataFile)
+    const document = data.read<Record<string, unknown>>()
+    expect(document?.devices).toEqual([{ id: 'kept' }])
+    expect(document?.hostId).not.toBe('shared-host')
+    expect(new JsonSnapshotFile(desktop.secretsFile).read<Record<string, unknown>>()?.secrets).toEqual({ kept: { value: 1 } })
+    // The shared source is copied, never moved or deleted.
+    expect(existsSync(join(shared, 'devices.json'))).toBe(true)
+
+    // Later launches keep Profile data; the copied legacy source is not reapplied.
+    data.write({ ...document, devices: [] })
+    expect(resolveProfileStorage(home, { name: 'desktop', dir: join(home, 'profiles/desktop') })).toEqual(desktop)
+    expect(new JsonSnapshotFile(desktop.dataFile).read<Record<string, unknown>>()?.devices).toEqual([])
+
+    // The legacy location itself resolves to itself and never self-copies.
+    expect(resolvePluginStorage(home, join(home, 'profiles/standalone'))).toEqual({
+      dataFile: join(shared, 'devices.json'),
+      secretsFile: join(shared, 'secrets.json'),
+    })
+  })
+})
+
