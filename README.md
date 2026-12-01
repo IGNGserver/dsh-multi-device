@@ -146,7 +146,7 @@ dsh plugin --profile web add ssh2
 
 ## Profile 数据、迁移与恢复
 
-默认使用当前 `$DSH_PROFILE_DIR/plugins/dsh-multi-device/` 下的 `devices.json` 与 `secrets.json`；正常 Web / Desktop Profile 分别位于 `$DSH_HOME/profiles/web` / `$DSH_HOME/profiles/desktop`。未提供 Profile 目录时按 `$DSH_HOME/profiles/$DSH_PROFILE`（独立运行缺省 `standalone`）解析。不要为了“迁移”手动让不同 Profile 共用路径。
+默认使用 Host 实际加载的 Profile 目录下的 `plugins/dsh-multi-device/`：优先读取 DSH 提供的 `profileContext`（Desktop / Web 分别位于 `$DSH_HOME/profiles/desktop` / `$DSH_HOME/profiles/web`），其次才是 `DSH_PROFILE_DIR` / `DSH_PROFILE`，两者都没有时回落到 `$DSH_HOME/profiles/standalone`（独立或无 Profile 宿主）。注意 `DSH_PROFILE*` 只注入 bash 工具执行环境，不是 Host 进程的默认来源。早期版本拿不到 Profile 目录时会把 Desktop/Web 数据写进 `standalone`；升级后首次启动会把该目录下的 `devices.json` / `secrets.json` 一次性复制到真实 Profile（保留原文件、重建 `hostId`、不覆盖已有 Profile 数据）。不要为了“迁移”手动让不同 Profile 共用路径。
 
 - 从旧 `$DSH_HOME/plugins/dsh-multi-device.json` 与 `$DSH_HOME/plugins/dsh-multi-device-secrets.json` **仅在目标不存在时复制**，不 move、不删除原件。各 Profile 获得独立 `hostId`；迁移后数据不再自动互相同步。
 - 旧版没有目标/凭据绑定的 Cookie 缓存安全失效，显式 credential / SSH passphrase 保留，首次升级可能需要重新认证。备份中也可能含敏感信息。
@@ -159,7 +159,7 @@ dsh plugin --profile web add ssh2
 
 ### 配置示例
 
-建议保留默认路径以获得 Profile 隔离；只有明确需要时覆盖 `dataFile` / `secretsFile`。DSH 注入的环境变量用于默认路径解析，YAML 不应假定自动展开 `$DSH_PROFILE_DIR`。
+建议保留默认路径以获得 Profile 隔离；只有明确需要时覆盖 `dataFile` / `secretsFile`。默认路径按 DSH 注入的 Profile 信息解析（环境变量只是兜底），YAML 不应假定自动展开 `$DSH_PROFILE_DIR`。
 
 ```yaml
 - id: dsh-multi-device

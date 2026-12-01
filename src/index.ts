@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { readLocalAttentionCatalog } from './host/local-attention.ts'
 import { DeviceRegistry } from './host/registry.ts'
 import { sweepStorageLock } from './host/storage-lock.ts'
-import { resolvePluginStorage } from './host/storage.ts'
+import { profileHintFromService, resolveProfileStorage, type ProfileDirectoryHint } from './host/storage.ts'
 import {
   admitMultiDeviceRequest,
   MULTI_DEVICE_API_PATH,
@@ -98,12 +98,30 @@ function sweepResidualLocks(dshHome: string, dataFile: string, secretsFile: stri
   }
 }
 
+/**
+ * Read the optional Cordis `profileContext` service without requiring it as an
+ * injection: it is the only reliable way for a Host plugin to learn which
+ * Profile it was loaded from (`DSH_PROFILE*` is injected into shell tools, not
+ * into the Host process).
+ */
+function readProfileContext(ctx: Context): ProfileDirectoryHint | undefined {
+  try {
+    const read = (ctx as unknown as { get?: (key: string) => unknown }).get
+    return typeof read === 'function' ? profileHintFromService(read.call(ctx, 'profileContext')) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function apply(ctx: Context, config?: Config): void {
   const resolved = Config(config ?? {})
   const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const defaults = resolved.dataFile !== undefined && resolved.secretsFile !== undefined
     ? { dataFile: resolved.dataFile, secretsFile: resolved.secretsFile }
-    : resolvePluginStorage(dshHome, process.env.DSH_PROFILE_DIR, process.env.DSH_PROFILE)
+    : resolveProfileStorage(dshHome, readProfileContext(ctx), {
+      profileDir: process.env.DSH_PROFILE_DIR,
+      profile: process.env.DSH_PROFILE,
+    })
   const dataFile = resolved.dataFile ?? defaults.dataFile
   const secretsFile = resolved.secretsFile ?? defaults.secretsFile
 
