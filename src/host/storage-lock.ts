@@ -103,13 +103,15 @@ async function removeIfOwnerAsync(path: string, owner: string): Promise<void> {
 /**
  * Hard links let a complete metadata document appear atomically at the lock
  * path, so a writer killed between create and write cannot leave an unreadable
- * lock behind. Filesystems without hard links fall back to exclusive create.
+ * lock behind.
+ *
+ * The fallback is entered for *any* link error rather than a hand-maintained
+ * errno list: filesystems differ on which code they report (FAT/exFAT, network
+ * shares, restricted mounts), and an unlisted code would turn a missing optional
+ * feature into "cannot save at all". If the lock already exists, the exclusive
+ * create rethrows `EEXIST` and the caller follows the normal contention and
+ * recovery path; other create failures surface as themselves.
  */
-function hardLinkUnsupported(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === 'EPERM' || code === 'ENOSYS' || code === 'EXDEV' || code === 'EMLINK' ||
-    code === 'ENOTSUP' || code === 'EOPNOTSUPP'
-}
 
 function openSyncLease(path: string): StorageLockLease {
   const owner = randomUUID()
@@ -123,9 +125,8 @@ function openSyncLease(path: string): StorageLockLease {
     closeSync(fd); fd = undefined
     try {
       linkSync(temp, path)
-    } catch (error) {
-      if (!hardLinkUnsupported(error)) throw error
-      // Legacy exclusive-create path for filesystems without hard links.
+    } catch {
+      // Legacy exclusive-create path for filesystems that reject hard links.
       const created = openSync(path, 'wx', 0o600)
       try { writeFileSync(created, text); fsyncSync(created) }
       catch (writeError) {
@@ -153,8 +154,7 @@ async function openAsyncLease(path: string): Promise<AsyncStorageLockLease> {
     await handle.close(); handle = undefined
     try {
       await link(temp, path)
-    } catch (error) {
-      if (!hardLinkUnsupported(error)) throw error
+    } catch {
       const created = await open(path, 'wx', 0o600)
       try { await created.writeFile(text); await created.sync() }
       catch (writeError) {
