@@ -196,6 +196,8 @@ const DEFAULT_UI_PREFERENCES: MultiDeviceUiPreferences = {
   appBadgeMetric: 'unread',
   appBadgeDotForRunning: true,
   fleetSummary: false,
+  macMenuBar: true,
+  macNotifications: true,
   maxKeepAlivePages: 6,
   keepAliveIdleMinutes: 30,
 }
@@ -273,6 +275,9 @@ function sanitizeNativeGroups(value: unknown): Record<DeviceId, Record<string, b
 }
 
 export interface LocalHostProvider {
+  readonly macStatusAvailable?: boolean
+  /** Emitted only for observed runs, never on restore, token promotion or read replay. */
+  readonly onSessionCompleted?: (id: string) => void
   /** Full persisted + live identities. Undefined means unavailable, never an authoritative empty list. */
   readonly localSessionCatalog?: (signal?: AbortSignal) => Promise<readonly SessionAttentionFact[] | undefined>
   /** Local webserver port, used for self-loop prevention. */
@@ -662,6 +667,16 @@ export class DeviceRegistry {
     return changed.length
   }
 
+  private observeRunning(id: string, running: boolean): void {
+    if (!this.readTracker.observeRunning(id, running)) return
+    // Hydrated catalogs can seed unread recovery, but only a run observed by
+    // this Host should trigger a system notification.
+    const owner = decodeSessionId(id)
+    if (!owner.isRemote || this.remoteRunningEvidence.get(id) === this.clients.get(owner.deviceId)?.connectionGeneration) {
+      this.localHost.onSessionCompleted?.(id)
+    }
+  }
+
   /** Local DSH session status, observed through this Host's own event bus. */
   observeLocalSessionStatus(sessionId: string, running: boolean): void {
     if (this.disposed || typeof sessionId !== 'string' || sessionId === '' || decodeSessionId(sessionId).isRemote) return
@@ -670,7 +685,7 @@ export class DeviceRegistry {
       row.sessionId === sessionId ? { ...row, running } : row)
     this.localCatalogMutations?.push(mutation)
     if (this.localCatalog !== undefined) this.localCatalog = mutation(this.localCatalog)
-    this.readTracker.observeRunning(sessionId, running)
+    this.observeRunning(sessionId, running)
     this.bumpRevision()
   }
 
@@ -698,6 +713,12 @@ export class DeviceRegistry {
     this.bumpRevision()
   }
 
+  /** A query started before a detach may still include the old live Session. */
+  async observeLocalSessionDetached(): Promise<void> {
+    if (this.localCatalogInflight) await this.localCatalogInflight
+    await this.refreshLocalCatalog()
+  }
+
   /** Complete, successful persisted+live query only; failed/unavailable reads never mean deleted. */
   refreshLocalCatalog(): Promise<void> {
     if (this.disposed || this.localHost.localSessionCatalog === undefined) return Promise.resolve()
@@ -722,7 +743,7 @@ export class DeviceRegistry {
       this.localStatus.clear()
       for (const row of current) {
         this.localStatus.set(row.sessionId, row.running)
-        this.readTracker.observeRunning(row.sessionId, row.running)
+        this.observeRunning(row.sessionId, row.running)
       }
       this.schedulePersist()
       this.bumpRevision()
@@ -878,7 +899,7 @@ export class DeviceRegistry {
     for (const summary of client.sessionSummaries()) {
       const namespacedId = encodeRemoteSessionId(deviceId, summary.sessionId)
       if (summary.running) this.remoteRunningEvidence.set(namespacedId, client.connectionGeneration)
-      this.readTracker.observeRunning(namespacedId, summary.running)
+      this.observeRunning(namespacedId, summary.running)
       if (!summary.running) this.remoteRunningEvidence.delete(namespacedId)
     }
     this.pruneDeviceReadState(deviceId)
@@ -986,6 +1007,8 @@ export class DeviceRegistry {
     if (frame.event === 'api-session/removed') {
       const [removedId] = frame.args
       if (typeof removedId === 'string') {
+        this.remoteRunningEvidence.delete(removedId)
+        this.completionBindings.delete(removedId)
         this.readTracker.remove(removedId)
         this.schedulePersist()
       }
@@ -1000,7 +1023,7 @@ export class DeviceRegistry {
     const client = this.clients.get(deviceId)
     if (client === undefined || !client.isConnected()) return
     if (running) this.remoteRunningEvidence.set(sessionId, client.connectionGeneration)
-    this.readTracker.observeRunning(sessionId, running)
+    this.observeRunning(sessionId, running)
     if (!running) this.remoteRunningEvidence.delete(sessionId)
   }
 
@@ -1622,7 +1645,11 @@ export class DeviceRegistry {
     if (this.disposed) return
     void this.refreshLocalCatalog()
     for (const config of this.configs.values()) {
-      void this.mountClient(config)
+      void this.mountClient(config).catch(error => {
+        if (this.disposed || this.configs.get(config.id) !== config) return
+        this.sessionListErrors.set(config.id, error instanceof Error ? error.message : 'Device startup failed')
+        this.bumpRevision()
+      })
     }
     this.startRunningReconcile()
   }
@@ -1699,6 +1726,14 @@ export class DeviceRegistry {
     for (const timer of this.sharedReadStatePushTimers.values()) clearTimeout(timer)
     this.sharedReadStatePushTimers.clear()
     this.nativeProxyManager.dispose()
+    this.remoteRunningEvidence.clear()
+    this.completionBindings.clear()
+    this.completionBindingOffsets.clear()
+    this.listeners.clear()
+    this.sessionPublishListeners.clear()
+    this.eventListeners.clear()
+    this.projectionListeners.clear()
+    this.workspaceListeners.clear()
   }
 
   client(deviceId: DeviceId): RemoteDeviceClient | undefined {
@@ -1843,6 +1878,12 @@ export class DeviceRegistry {
 
   /** Clear transient runtime projections/panes/timers while leaving persisted catalog & read state intact. */
   private clearDeviceRuntimeTransientState(deviceId: DeviceId): void {
+    this.completionBindingOffsets.delete(deviceId)
+    for (const records of [this.remoteRunningEvidence, this.completionBindings]) {
+      for (const id of records.keys()) {
+        if (decodeSessionId(id).deviceId === deviceId) records.delete(id)
+      }
+    }
     this.authStates.delete(deviceId)
     this.sessionListErrors.delete(deviceId)
     this.nextDeviceReconcileAt.delete(deviceId)
@@ -2281,7 +2322,7 @@ export class DeviceRegistry {
       const deviceFacts: SessionAttentionFact[] = []
       for (const summary of summaries) {
         const namespacedId = encodeRemoteSessionId(client.id, summary.sessionId)
-        if (summary.origin === 'subagent') subagentSessionIds.add(namespacedId)
+        if (summary.origin === 'subagent' || summary.origin === 'side') subagentSessionIds.add(namespacedId)
         const pending = pendingBySession.get(summary.sessionId)
         deviceFacts.push({
           sessionId: namespacedId, deviceId: client.id, running: summary.running,
@@ -2330,6 +2371,7 @@ export class DeviceRegistry {
 
     const localUiState = this.localUiState()
     const result: MultiDeviceSnapshot = {
+      ...(this.localHost.macStatusAvailable ? { macStatusAvailable: true } : {}),
       revision: this.revision,
       hostId: this.hostId,
       hostEpoch: this.hostEpoch,
@@ -2404,6 +2446,8 @@ export class DeviceRegistry {
       appBadgeDotForRunning: patch.appBadgeDotForRunning === undefined
         ? this.uiPreferences.appBadgeDotForRunning !== false
         : patch.appBadgeDotForRunning === true,
+      macMenuBar: patch.macMenuBar ?? this.uiPreferences.macMenuBar ?? true,
+      macNotifications: patch.macNotifications ?? this.uiPreferences.macNotifications ?? true,
       fleetSummary: patch.fleetSummary === undefined
         ? this.uiPreferences.fleetSummary === true
         : patch.fleetSummary === true,
@@ -2544,6 +2588,7 @@ export class DeviceRegistry {
 
     const proxyUrl = await this.nativeProxyManager.ensureProxy(config, () => client.effectiveBaseUrl())
     if (!isMountCurrent(client)) return client
+    this.sessionListErrors.delete(config.id)
     client.setNativeProxyUrl(proxyUrl)
     if (proxyUrl !== undefined) this.bumpRevision()
 
@@ -2633,6 +2678,8 @@ export class DeviceRegistry {
           appBadgeMetric: sanitizeAppBadgeMetric(raw.ui.appBadgeMetric),
           appBadgeDotForRunning: raw.ui.appBadgeDotForRunning !== false,
           fleetSummary: raw.ui.fleetSummary === true,
+          macMenuBar: raw.ui.macMenuBar !== false,
+          macNotifications: raw.ui.macNotifications !== false,
           maxKeepAlivePages: sanitizeKeepAlivePages(raw.ui.maxKeepAlivePages),
           keepAliveIdleMinutes: sanitizeKeepAliveIdleMinutes(raw.ui.keepAliveIdleMinutes),
         }

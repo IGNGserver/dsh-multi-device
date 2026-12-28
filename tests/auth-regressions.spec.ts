@@ -53,6 +53,18 @@ function secretFile(): string {
 }
 
 describe('launch token exchange and target/credential-bound cache', () => {
+  it('does not cache a late launch response after the connection is retired', async () => {
+    const controller = new AbortController()
+    const auth = new DeviceAuthManager()
+    const server = await launchServer((_request, response) => {
+      controller.abort()
+      response.writeHead(303, { 'set-cookie': COOKIE, location: '/' })
+      response.end()
+    })
+    expect(await auth.ensureAuthenticated(device(), server.url, false, controller.signal)).toMatchObject({ ok: false })
+    expect(auth.getAuthHeaders(device()).Cookie).toBeUndefined()
+  })
+
   it.each(['auto', 'token'] as const)('exchanges a bare 32-byte base64url token in %s mode; never guesses a signing secret', async mode => {
     const server = await launchServer()
     const auth = new DeviceAuthManager()

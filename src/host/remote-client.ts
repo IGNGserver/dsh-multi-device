@@ -102,7 +102,7 @@ export interface RemoteSessionSummary {
   readonly running: boolean
   readonly blank: boolean
   readonly parentSessionId?: string
-  readonly origin?: 'subagent'
+  readonly origin?: 'subagent' | 'side' | 'rewind'
   readonly cwd?: string
   readonly projections?: {
     readonly kind: 'cached' | 'sequenced'
@@ -149,7 +149,7 @@ export function countVisibleSessions(
   let allRunningSessionCount = 0
   for (const summary of summaries) {
     if (summary.running) allRunningSessionCount += 1
-    if (summary.origin === 'subagent' || archived.has(summary.sessionId)) continue
+    if (summary.origin === 'subagent' || summary.origin === 'side' || archived.has(summary.sessionId)) continue
     sessionCount += 1
     if (summary.running) runningSessionCount += 1
   }
@@ -242,7 +242,7 @@ export class RemoteDeviceClient {
   private get projectionsBySession(): ReadonlyMap<string, { asOfSeq: number; values: Record<string, unknown> }> {
     return this.catalog.controlProjections
   }
-  private baselineFlight: { epoch: number; promise: Promise<void> } | undefined
+  private baselineFlight: { epoch: number; promise: Promise<void>; recheckDetach?: boolean } | undefined
   private authRecovery: { epoch: number; promise: Promise<boolean> } | undefined
   private readonly pendingInteractions = new Map<string, RemotePendingInteraction>()
 
@@ -534,7 +534,10 @@ export class RemoteDeviceClient {
       // Preserve public behavior: RPC/malformed failures lower freshness; thrown IO still rejects.
       if (transportThrew) throw error
     }).finally(() => {
-      if (this.baselineFlight?.promise === promise) this.baselineFlight = undefined
+      if (this.baselineFlight?.promise !== promise) return
+      const { recheckDetach } = this.baselineFlight
+      this.baselineFlight = undefined
+      if (recheckDetach && this.catalog.isCurrent(epoch)) this.checkDetachedSessions(epoch)
     })
     this.baselineFlight = { epoch, promise }
     return promise
@@ -1131,6 +1134,8 @@ export class RemoteDeviceClient {
 
     const socket = new WebSocket(wsUrl.href, {
       headers,
+      // The catalog deadline starts only after HTTP Upgrade has completed.
+      handshakeTimeout: 15_000,
       maxPayload: MAX_MUX_PAYLOAD_BYTES,
       rejectUnauthorized:
         this.config.transport.kind === 'direct'
@@ -1335,8 +1340,24 @@ export class RemoteDeviceClient {
 
   }
 
+  // 0.3 emits "removed" on disposal of a live Session, even if it is still
+  // persisted. Only reconcileSessionSummaries may publish a confirmed deletion.
+  private checkDetachedSessions(epoch: number): void {
+    if (this.baselineFlight?.epoch === epoch) {
+      this.baselineFlight.recheckDetach = true
+      return
+    }
+    void this.refreshSessionCatalog().catch(() => {
+      // loadSessionBaseline marks failed reads stale. Periodic reconciliation retries.
+    })
+  }
+
   private handle02EmitEvent(event: string, args: unknown[], epoch = this.catalog.epoch): void {
     if (!this.catalog.isCurrent(epoch)) return
+    if (event === 'api-session/removed' && /^v?0\.3\./.test(this.remoteDshVersion ?? '')) {
+      if (typeof args[0] === 'string' && args[0] && !isNamespacedSessionId(args[0])) this.checkDetachedSessions(epoch)
+      return
+    }
     switch (event) {
       case 'api-session/added':
       case 'api-session/removed':
@@ -1667,36 +1688,39 @@ export class RemoteDeviceClient {
     methodField = endpointPath,
   ): Promise<RawRpcResult> {
     const epoch = this.generation
+    const active = (): boolean => epoch === this.generation && !signal?.aborted
     let result = await this.rawRpcPostOnce(endpointPath, payload, signal, methodField)
     // The handshake owns its legacy retry path. Once 0.2 is established, an
     // HTTP auth rejection happens before the RPC handler and is safe to retry
     // once after refreshing the cookie; structured application errors are not.
-    if (this.protocolVersion === '0.2' && !result.ok &&
+    if (active() && this.protocolVersion === '0.2' && !result.ok &&
       (result.httpStatus === 401 || result.httpStatus === 403)) {
-      const recovered = await this.recoverAuthentication(epoch, signal)
-      if (recovered && epoch === this.generation) {
+      const recovered = await this.recoverAuthentication(epoch)
+      if (recovered && active()) {
         result = await this.rawRpcPostOnce(endpointPath, payload, signal, methodField)
       }
     }
-    if (!result.ok && (result.httpStatus === 401 || result.httpStatus === 403)) {
+    if (active() && !result.ok && (result.httpStatus === 401 || result.httpStatus === 403)) {
       this.callbacks.onAuthState?.(this.id, 'required', result.error.message)
     }
     return result
   }
 
-  private recoverAuthentication(epoch: number, signal?: AbortSignal): Promise<boolean> {
+  private recoverAuthentication(epoch: number): Promise<boolean> {
     if (this.authRecovery?.epoch === epoch) return this.authRecovery.promise
     if (this.config.auth.mode === 'none' || this.config.auth.mode === 'cookie' || this.config.auth.mode === 'bearer') {
       return Promise.resolve(false)
     }
     const promise = (async (): Promise<boolean> => {
-      const isAborted = (): boolean => signal?.aborted === true
       const baseUrl = this.effectiveBaseUrl()
-      if (baseUrl === undefined || isAborted()) return false
+      if (baseUrl === undefined || epoch !== this.generation) return false
+      const signal = this.generationAbort.signal
       this.callbacks.onAuthState?.(this.id, 'unknown')
       this.authManager.invalidate(this.id)
-      const result = await this.authManager.ensureAuthenticated(this.config, baseUrl, true)
-      if (epoch !== this.generation || isAborted()) return false
+      // Recovery is shared by concurrent RPCs. Its owner is the connection,
+      // so a single cancelled caller cannot cancel authentication for everyone.
+      const result = await this.authManager.ensureAuthenticated(this.config, baseUrl, true, signal)
+      if (epoch !== this.generation || signal.aborted) return false
       if (result.ok) {
         this.callbacks.onAuthState?.(this.id, 'ok')
         return true

@@ -27,6 +27,9 @@ export declare const ACTIVE_RECONCILE_BASE_MS = 45000;
 export declare const IDLE_RECONCILE_BASE_MS = 180000;
 export declare function computeAdaptiveReconcileDelayMs(hasActiveWork: boolean, randomFn?: () => number): number;
 export interface LocalHostProvider {
+    readonly macStatusAvailable?: boolean;
+    /** Emitted only for observed runs, never on restore, token promotion or read replay. */
+    readonly onSessionCompleted?: (id: string) => void;
     /** Full persisted + live identities. Undefined means unavailable, never an authoritative empty list. */
     readonly localSessionCatalog?: (signal?: AbortSignal) => Promise<readonly SessionAttentionFact[] | undefined>;
     /** Local webserver port, used for self-loop prevention. */
@@ -228,6 +231,7 @@ export declare class DeviceRegistry {
      * @returns how many markers were actually removed.
      */
     markDeviceRead(deviceId: DeviceId): number;
+    private observeRunning;
     /** Local DSH session status, observed through this Host's own event bus. */
     observeLocalSessionStatus(sessionId: string, running: boolean): void;
     /** A local live summary was added or changed; a full query supplies persisted identities. */
@@ -238,6 +242,8 @@ export declare class DeviceRegistry {
         sessionId: string;
         kind: 'approval' | 'question' | 'plan-review';
     }[]): void;
+    /** A query started before a detach may still include the old live Session. */
+    observeLocalSessionDetached(): Promise<void>;
     /** Complete, successful persisted+live query only; failed/unavailable reads never mean deleted. */
     refreshLocalCatalog(): Promise<void>;
     /**

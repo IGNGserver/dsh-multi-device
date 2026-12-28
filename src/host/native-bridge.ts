@@ -214,6 +214,10 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
     return shellVisible && pageVisible;
   }
 
+  function canReadSelection() {
+    return isFrameVisible() && (typeof document.hasFocus !== 'function' || document.hasFocus());
+  }
+
   function sendVisibility(force) {
     var next = isFrameVisible();
     if (!force && next === lastSentVisibility) return;
@@ -248,6 +252,7 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
     }
     try {
       document.addEventListener('visibilitychange', function () { sendVisibility(false); });
+      window.addEventListener('focus', function () { sendVisibility(true); });
     } catch (error) {}
     try {
       window.addEventListener('message', function (event) {
@@ -506,7 +511,7 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
     // A completion that arrives while its conversation is already on screen
     // must not leave a reminder behind. Clearing here also covers the Host
     // snapshot that marks the Session unread a moment before this report.
-    if (sessionId && unread[sessionId] === true && isFrameVisible()) {
+    if (sessionId && unread[sessionId] === true && canReadSelection()) {
       queueRead(sessionId);
     }
   }
@@ -907,6 +912,9 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
     var source = service && service.sessionStatus;
     if (!source || typeof source.getSnapshot !== 'function' || typeof source.subscribe !== 'function') return false;
     readOverlayInstalled = true;
+    // 0.3 owns cross-client read acknowledgements, manual marks and errors.
+    // Keep the bridge's own token ACKs without overwriting that service.
+    if (source.readingReady) return true;
     var originalGet = source.getSnapshot;
     var originalSubscribe = source.subscribe;
     mergedStatusCache = null;
@@ -987,7 +995,7 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
       // Token-bearing stale reads are safe to replay: the Host rejects them.
       if (pending.completionId !== undefined && readCompletions === null) continue;
       if (pending.completionId === undefined && (readCompletions !== null || !hostUnread[pending.sessionId] ||
-          !isFrameVisible() || currentSelection() !== pending.sessionId)) continue;
+          !canReadSelection() || currentSelection() !== pending.sessionId)) continue;
       if (pending.nextAt <= now && sent < 16) {
         var message = { type: 'read', sessionId: pending.sessionId, requestId: pending.requestId };
         if (pending.completionId !== undefined) message.completionId = pending.completionId;
@@ -1044,7 +1052,7 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
   }
 
   function clearUnreadForSelection() {
-    if (!isFrameVisible()) return;
+    if (!canReadSelection()) return;
     var current = currentSelection();
     if (current && unread[current] === true) queueRead(current);
   }
@@ -1417,7 +1425,7 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
           if (exports && typeof exports.apply === 'function' && !exports.__dshMdNativeBridge) {
             var originalApply = exports.apply;
             exports.apply = function (context) {
-              var result = originalApply(context);
+              var result = originalApply.apply(this, arguments);
               try { capture(context); } catch (error) {}
               return result;
             };

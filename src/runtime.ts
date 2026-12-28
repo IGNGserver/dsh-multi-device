@@ -298,6 +298,7 @@ export function validateControlPlanePayload(request: ControlPlaneRequest): void 
     case 'setUiPreferences':
       payloadBoolean(payload, 'crossHostReadState'); payloadBoolean(payload, 'crossHostUiState'); payloadBoolean(payload, 'taskbarSummary')
       payloadBoolean(payload, 'appBadge'); payloadBoolean(payload, 'appBadgeDotForRunning'); payloadBoolean(payload, 'fleetSummary')
+      payloadBoolean(payload, 'macMenuBar'); payloadBoolean(payload, 'macNotifications')
       if (payload.taskbarSummaryScope !== undefined &&
           payload.taskbarSummaryScope !== 'all' && payload.taskbarSummaryScope !== 'active' && payload.taskbarSummaryScope !== 'workspace') {
         throw new Error('taskbarSummaryScope must be "all", "active" or "workspace"')
@@ -724,6 +725,8 @@ export class MultiDeviceControlPlane {
             ...(typeof payload.appBadgeDotForRunning === 'boolean'
               ? { appBadgeDotForRunning: payload.appBadgeDotForRunning }
               : {}),
+            ...(typeof payload.macMenuBar === 'boolean' ? { macMenuBar: payload.macMenuBar } : {}),
+            ...(typeof payload.macNotifications === 'boolean' ? { macNotifications: payload.macNotifications } : {}),
             ...(typeof payload.fleetSummary === 'boolean'
               ? { fleetSummary: payload.fleetSummary }
               : {}),
@@ -835,8 +838,8 @@ export class MultiDeviceControlPlane {
   }
 
   /** SSE route handler for `GET /multi-device/events` (real-time snapshot push to Client UI). */
-  handleEventsSse(req: IncomingMessage, res: ServerResponse): void {
-    if (!this.isAuthorized(req)) {
+  handleEventsSse(req: IncomingMessage, res: ServerResponse, signal?: AbortSignal): void {
+    if (signal?.aborted || !this.isAuthorized(req)) {
       res.writeHead(403)
       res.end('forbidden')
       return
@@ -877,10 +880,20 @@ export class MultiDeviceControlPlane {
     let microtaskScheduled = false
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let unsubscribe: (() => void) | undefined
+    let cancelDrain: (() => void) | undefined
+    const abort = (): void => {
+      cleanup()
+      res.destroy()
+    }
     const cleanup = (): void => {
       if (closed) return
       closed = true
       queued = false
+      cancelDrain?.()
+      signal?.removeEventListener('abort', abort)
+      req.off('close', cleanup)
+      res.off('close', cleanup)
+      res.off('error', cleanup)
       if (heartbeat !== undefined) clearInterval(heartbeat)
       unsubscribe?.()
       if (gzipStream !== undefined) {
@@ -907,6 +920,7 @@ export class MultiDeviceControlPlane {
       const done = (drained: boolean): void => {
         if (settled) return
         settled = true
+        cancelDrain = undefined
         clearTimeout(timer)
         res.off('drain', onDrain)
         res.off('close', onClosed)
@@ -915,6 +929,7 @@ export class MultiDeviceControlPlane {
       }
       const onDrain = (): void => done(true)
       const onClosed = (): void => done(false)
+      cancelDrain = onClosed
       const timer = setTimeout(() => done(false), timeoutMs)
       timer.unref?.()
       res.once('drain', onDrain)
@@ -962,12 +977,12 @@ export class MultiDeviceControlPlane {
       })
     }
 
+    signal?.addEventListener('abort', abort, { once: true })
     req.once('close', cleanup)
     res.once('close', cleanup)
     res.on('error', cleanup)
     unsubscribe = this.registry.onSnapshotChanged(scheduleCoalescedSnapshot)
     queued = true
-    void flush()
     heartbeat = setInterval(() => {
       if (!closed && !res.writableNeedDrain) {
         if (gzipStream === undefined) {
@@ -979,6 +994,8 @@ export class MultiDeviceControlPlane {
         }
       }
     }, 15_000)
+    heartbeat.unref?.()
+    void flush()
   }
 
   private isAuthorized(req: IncomingMessage): boolean {

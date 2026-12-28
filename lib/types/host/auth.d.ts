@@ -144,7 +144,7 @@ export declare class DeviceAuthManager {
     /**
      * Exchange a DSH launch token (`/?token=<launchToken>`) for a persistent `dsh-auth-*` cookie.
      */
-    exchangeLaunchToken(deviceId: DeviceId, effectiveBaseUrl: string, authority: string, cookieAuthority: string, launchToken: string, cacheBinding?: string, rejectUnauthorized?: boolean): Promise<{
+    exchangeLaunchToken(deviceId: DeviceId, effectiveBaseUrl: string, authority: string, cookieAuthority: string, launchToken: string, cacheBinding?: string, rejectUnauthorized?: boolean, signal?: AbortSignal): Promise<{
         ok: true;
     } | {
         ok: false;

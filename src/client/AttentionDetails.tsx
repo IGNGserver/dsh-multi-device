@@ -9,7 +9,7 @@
  *   else. The hand-rolled popover it replaces painted with `var(--surface,
  *   Canvas)` — variables DSH does not define — so it fell back to browser
  *   default colours and read as a foreign widget.
- * - One capsule per device, numbers only: the colour is the category (amber
+ * - One capsule per device: the colour is the category (amber
  *   needs-reply, blue running, green finished-unread) and the words live in
  *   `title`, `aria-label` and the menu heading. A category with no members
  *   renders no segment at all, so a quiet device carries no reservation — the
@@ -327,7 +327,7 @@ export function AttentionDetails({
 
   return (
     <span className="dsh-md-attention">
-      {/* One capsule per device, numbers only. A device with nothing to report
+      {/* One capsule per device. A device with nothing to report
           and live data renders no capsule at all; a device with cached data and
           nothing to count collapses to an empty dashed ring, so "no members"
           never reads as an authoritative zero. Either way the three 30px
@@ -364,6 +364,7 @@ export function AttentionDetails({
                   setOpenCategory(segment.category)
                 }}
               >
+                {segment.category === 'unread' && snapshot.macStatusAvailable && <span aria-hidden="true">✓&nbsp;</span>}
                 {chipCount(segment.count)}
               </button>
             )

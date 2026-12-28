@@ -448,7 +448,7 @@ export interface CachedSessionSummary {
   readonly running: boolean
   readonly blank: boolean
   readonly parentSessionId?: string
-  readonly origin?: 'subagent'
+  readonly origin?: 'subagent' | 'side' | 'rewind'
   readonly cwd?: string
 }
 
@@ -690,6 +690,9 @@ export interface MultiDeviceUiPreferences {
    * whose OS badge can only show one number.
    */
   readonly fleetSummary?: boolean
+  /** Native status surfaces on the Mac running this Host. */
+  readonly macMenuBar?: boolean
+  readonly macNotifications?: boolean
   /**
    * Maximum number of background Native Mode device frames kept alive in the DOM (`1..12`, defaults to `6`).
    * Dirty-draft pages are protected from eviction.
@@ -705,6 +708,8 @@ export interface MultiDeviceUiPreferences {
 
 /** Complete Hub snapshot returned to the Client UI. */
 export interface MultiDeviceSnapshot {
+  /** Only advertised for a local macOS graphical login. */
+  readonly macStatusAvailable?: true
   readonly revision: number
   /** Stable Host identity used to detect self-loops across any hostname/IP. */
   readonly hostId?: string

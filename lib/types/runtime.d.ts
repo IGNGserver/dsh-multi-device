@@ -205,6 +205,6 @@ export declare class MultiDeviceControlPlane {
     /** HTTP route handler for `POST /multi-device/api`. */
     handleApiHttp(req: IncomingMessage, res: ServerResponse): Promise<void>;
     /** SSE route handler for `GET /multi-device/events` (real-time snapshot push to Client UI). */
-    handleEventsSse(req: IncomingMessage, res: ServerResponse): void;
+    handleEventsSse(req: IncomingMessage, res: ServerResponse, signal?: AbortSignal): void;
     private isAuthorized;
 }

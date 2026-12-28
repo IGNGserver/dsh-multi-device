@@ -57,6 +57,8 @@ describe('control-plane transport boundaries', () => {
       { action: 'testDevice', payload: { name: 'bad', transport: { kind: 'direct', baseUrl: 'https://host', rejectUnauthorized: 'no' } } },
       { action: 'upsertDevice', payload: { name: 'bad', transport: { kind: 'ssh', host: 'host' }, auth: { mode: 'unknown' } } },
       { action: 'setUiPreferences', payload: { crossHostReadState: 1 } },
+      { action: 'setUiPreferences', payload: { macNotifications: 'on' } },
+      { action: 'setUiPreferences', payload: { macMenuBar: null } },
     ]
     for (const request of invalid) expect(() => parseControlPlaneRequest(request)).toThrow()
     const instance = registry()
@@ -66,11 +68,28 @@ describe('control-plane transport boundaries', () => {
     expect(upsert).not.toHaveBeenCalled()
     const valid: unknown[] = [
       { action: 'setActiveSession', payload: { sessionId: '', requestSeq: 0 } },
-      { action: 'setUiPreferences', payload: { crossHostReadState: true } },
+      { action: 'setUiPreferences', payload: { crossHostReadState: true, macMenuBar: true, macNotifications: false } },
       { action: 'authenticateDevice', payload: { deviceId: 'remote', credential: '' } },
       { action: 'markSessionRead', payload: { sessionId: 'md~remote~session' } },
     ]
     for (const request of valid) expect(() => parseControlPlaneRequest(request)).not.toThrow()
+  })
+
+  it('unsubscribes immediately when a Peer is revoked while waiting for an SSE drain', async () => {
+    const instance = registry()
+    const plane = new MultiDeviceControlPlane(instance, () => true)
+    const peer = new AbortController()
+    const req = Object.assign(new EventEmitter(), { url: '/multi-device/events' })
+    const res = Object.assign(new EventEmitter(), { writeHead: vi.fn(), write: vi.fn(() => false), destroy: vi.fn() })
+    plane.handleEventsSse(req as any, res as any, peer.signal)
+    expect(res.listenerCount('drain')).toBe(1)
+    peer.abort()
+    expect(res.destroy).toHaveBeenCalledOnce()
+    expect(res.eventNames()).toEqual([])
+    expect(req.eventNames()).toEqual([])
+    ;(instance as any).bumpRevision()
+    await Promise.resolve()
+    expect(res.write).toHaveBeenCalledOnce()
   })
 
   it('coalesces revisions while an SSE socket is backpressured', async () => {

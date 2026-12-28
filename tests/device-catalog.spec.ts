@@ -19,6 +19,35 @@ const controlBaseline = (seq = 2, title = 'baseline') => ({ type: 'baseline', va
 const workspaceBaseline = () => ({ type: 'baseline', value: { items: [workspace()] } })
 
 describe('DeviceCatalog deterministic reducer', () => {
+  it('applies rc.4 projection batches atomically with independent key watermarks', () => {
+    const catalog = new DeviceCatalog()
+    const epoch = catalog.beginEpoch()
+    catalog.replaceSessions([{ ...summary('s'), blank: true }])
+    catalog.applyControlFrame(epoch, controlBaseline(), passthrough)
+    const batch = { type: 'projection', sessionId: 's', seq: 4, changes: [
+      { key: 'title', val: 'Updated' }, null, { key: 'sessionListMetadata', val: { blank: false } },
+      { key: 'other', val: 123 },
+    ] }
+    expect(catalog.applyControlFrame(epoch, batch, passthrough, true)).toEqual([
+      { sessionId: 's', key: 'title', value: 'Updated', seq: 4 },
+      { sessionId: 's', key: 'sessionListMetadata', value: { blank: false }, seq: 4 },
+    ])
+    expect(catalog.getSession('s')).toMatchObject({ blank: false, projections: { values: { title: 'Updated' } } })
+    expect(catalog.applyControlFrame(epoch, batch, passthrough, true)).toBeUndefined()
+    expect(catalog.applyControlFrame(epoch, { ...batch, seq: 3 }, passthrough)).toEqual([
+      { sessionId: 's', key: 'other', value: 123, seq: 3 },
+    ])
+    catalog.beginEpoch()
+    expect(catalog.applyControlFrame(epoch, batch, passthrough)).toBeUndefined()
+  })
+
+  it('preserves the official side and rewind origins without accepting arbitrary origins', () => {
+    for (const origin of ['side', 'rewind']) {
+      expect(parseSessionSummary({ ...summary('s'), origin })?.origin).toBe(origin)
+    }
+    expect(parseSessionSummary({ ...summary('s'), origin: 'invalid' })).toBeUndefined()
+  })
+
   it('single-flights a list and replays adds/removes/status/activity over its delayed snapshot', async () => {
     const catalog = new DeviceCatalog()
     const epoch = catalog.beginEpoch()

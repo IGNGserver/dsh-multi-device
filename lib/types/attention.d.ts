@@ -46,7 +46,7 @@ export declare function emptyDeviceAttention(fresh?: boolean): DeviceAttentionVi
 /**
  * Merge duplicate catalog facts before classifying. Never truncate to a visible
  * sidebar page. `parentSessionId` deliberately plays no role: forks are roots
- * for attention purposes; only explicit subagent origin excludes a row.
+ * for attention purposes; subagents and side conversations have no independent sidebar row.
  * Pending > running (including running children) > unread, exclusively.
  */
 export declare function selectDeviceAttention(facts: readonly SessionAttentionFact[], unread: ReadonlySet<string>, policy?: AttentionPolicy): Record<string, DeviceAttentionView>;

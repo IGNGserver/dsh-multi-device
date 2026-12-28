@@ -121,7 +121,7 @@ export declare class MultiDeviceClientStore {
     private hasReportedSession;
     private observedLocalMainSessionId;
     /** Ignore the unchanged background main view, not an actual local navigation. */
-    reportLocalMainSession(sessionId: string): Promise<void>;
+    reportLocalMainSession(sessionId: string | undefined): Promise<void>;
     private reportingSessionId;
     private activeSessionInFlight;
     /** Monotonic control-plane sequence so an older HTTP request cannot win. */
