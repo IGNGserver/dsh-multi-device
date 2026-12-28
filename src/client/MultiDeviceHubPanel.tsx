@@ -805,6 +805,23 @@ export function MultiDeviceHubPanel({
             }}
           />
         </div>
+        {snapshot.macStatusAvailable && (['macMenuBar', 'macNotifications'] as const).map(key => (
+          <div className="dsh-md-pref-row" key={key}>
+            <div className="dsh-md-pref-text">
+              <div className="dsh-md-pref-title">{t(`${key}Title`)}</div>
+              <div className="dsh-md-pref-desc">{t(`${key}Desc`)}</div>
+            </div>
+            <Switch
+              checked={snapshot.ui?.[key] !== false}
+              label={t(`${key}Title`)}
+              onChange={(enabled) => {
+                void clientStore.setUiPreferences({ [key]: enabled }).then((res) => {
+                  if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                })
+              }}
+            />
+          </div>
+        ))}
         <div className="dsh-md-pref-row">
           <div className="dsh-md-pref-text">
             <div className="dsh-md-pref-title">{t('fleetSummaryTitle')}</div>

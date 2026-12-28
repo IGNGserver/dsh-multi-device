@@ -55,8 +55,12 @@ function harness(options: { known?: boolean; binding?: boolean; publishOnRefresh
   })
   let registration: any
   window.__ModuleLoader__ = { load: (record: unknown) => { registration = record } }
-  window.__ModuleLoader__.load({ id: '@deepseek-ai/dsh-client-ui-workspace', factory: () => ({ apply: () => {} }) })
-  registration.factory().apply(context)
+  const config = { recentViewLimit: 5 }
+  const original = vi.fn((_ctx, cfg) => cfg.recentViewLimit)
+  window.__ModuleLoader__.load({ id: '@deepseek-ai/dsh-client-ui-workspace', factory: () => ({ apply: original }) })
+  const workspace = registration.factory()
+  expect(workspace.apply(context, config)).toBe(5)
+  expect(original.mock.instances[0]).toBe(workspace)
   sockets[0]!.emit('open')
   const navigation = () => messages.filter(m => m.type === 'navigation')
   return { messages, sockets, faces, openSession, selection, navigation, list }

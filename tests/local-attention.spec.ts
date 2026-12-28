@@ -5,9 +5,9 @@ import { readLocalAttentionCatalog } from '../src/host/local-attention.ts'
 interface Session {
   id: string
   seq?: number
-  header?: { origin?: string }
+  header?: { origin?: string; cwd?: string }
 }
-interface RecordRow { header: { id: string; origin?: string } }
+interface RecordRow { header: { id: string; origin?: string; cwd?: string } }
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason: unknown) => void
@@ -30,6 +30,18 @@ function fixture(records: readonly RecordRow[] = [], live: readonly Session[] = 
 const row = (id: string, origin?: string): RecordRow => ({ header: { id, origin } })
 
 describe('readLocalAttentionCatalog complete local baseline', () => {
+  it('reads rc.4 workspace paths from headers and live blank state from the query', async () => {
+    const h = fixture([
+      { header: { id: 'cold', cwd: '/cold' } }, { header: { id: 'live', cwd: '/old' } },
+    ], [{ id: 'live', header: { cwd: '/live' }, seq: 0 }])
+    Object.assign(h.query, { getListMetadata: () => ({ blank: false }) })
+    Object.assign(h.projections, { getProjections: () => ({ values: {} }) })
+    expect(await readLocalAttentionCatalog(h.resolve)).toMatchObject([
+      { sessionId: 'cold', cwd: '/cold' }, { sessionId: 'live', cwd: '/live', blank: false },
+    ])
+    expect(h.projections.snapshot).not.toHaveBeenCalled()
+  })
+
   it.each(['sessionQuery', 'sessionPersistence', 'sessions', 'agents'])(
     'fails closed before querying when %s is missing', async key => {
       const h = fixture()

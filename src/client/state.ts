@@ -288,6 +288,7 @@ export class MultiDeviceClientStore {
   }
   private readonly onWindowFocus = (): void => {
     this.ensureSnapshotFresh()
+    this.clearUnreadForActiveSession(this.state.snapshot)
   }
   /** Latest Session reported to the Host, used to dedupe mount/cleanup races. */
   private reportedSessionId: string | undefined
@@ -295,8 +296,9 @@ export class MultiDeviceClientStore {
   private observedLocalMainSessionId: string | undefined
 
   /** Ignore the unchanged background main view, not an actual local navigation. */
-  reportLocalMainSession(sessionId: string): Promise<void> {
+  reportLocalMainSession(sessionId: string | undefined): Promise<void> {
     this.observedLocalMainSessionId = sessionId
+    if (this.state.activeNativeDeviceId !== undefined) return Promise.resolve()
     return this.setActiveSession(sessionId)
   }
   private reportingSessionId: string | undefined
@@ -691,7 +693,7 @@ export class MultiDeviceClientStore {
     const active = this.state.activeSessionId
     if (active === undefined) return
     if (this.effectiveSessionId() !== active) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || document.hasFocus?.() === false)) return
     const unread = snap.unreadSessionIds ?? []
     if (!unread.includes(active)) return
     const completionId = this.readCompletionId(snap, active)

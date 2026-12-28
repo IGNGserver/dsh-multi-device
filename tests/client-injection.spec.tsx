@@ -135,6 +135,8 @@ describe('strict Cordis injection activates the client entry', () => {
     expect(generation.sessions.list.listeners.size).toBe(1)
     expect(generation.layout.panelInfo.listeners.size).toBe(1)
     expect(clientStore.getSnapshot().activeSessionId).toBe('local-a')
+    generation.sessions.list.publish({ ids: [], byId: {} })
+    expect(clientStore.getSnapshot().activeSessionId).toBeUndefined()
   })
 
   it('rejects undeclared direct property and get() access rather than silently allowing a bad child context', () => {

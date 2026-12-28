@@ -531,6 +531,7 @@ export class DeviceAuthManager {
     forceRefresh = false,
     signal?: AbortSignal,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (signal?.aborted) return { ok: false, error: 'Authentication cancelled' }
     const authority = resolveRemoteAuthority(device)
     const cookieAuthority = resolveRemoteCookieAuthority(device)
     const auth: DeviceAuthConfig = device.auth ?? { mode: 'auto' }
@@ -559,8 +560,9 @@ export class DeviceAuthManager {
         device.id, effectiveBaseUrl, authority, cookieAuthority,
         extractLaunchToken(configuredCredential), cacheBinding,
         device.transport.kind === 'direct' ? device.transport.rejectUnauthorized !== false : true,
+        signal,
       )
-      if (exchanged.ok || auth.mode === 'token') return exchanged
+      if (signal?.aborted || exchanged.ok || auth.mode === 'token') return exchanged
     }
 
     // 2. SSH bootstrap. The device form enables this for auto mode. Mint a
@@ -574,6 +576,7 @@ export class DeviceAuthManager {
     ) {
       const dshHome = device.transport.remoteDshHome?.trim() || '~/.dsh'
       const read = await readRemoteCredentials(device.transport, dshHome, signal)
+      if (signal?.aborted) return { ok: false, error: 'Authentication cancelled' }
       if (!read.ok) {
         return {
           ok: false,
@@ -620,6 +623,7 @@ export class DeviceAuthManager {
     launchToken: string,
     cacheBinding?: string,
     rejectUnauthorized = true,
+    signal?: AbortSignal,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     const credentialVersion = this.secrets.get(deviceId)?.credentialVersion ?? 0
     try {
@@ -632,7 +636,9 @@ export class DeviceAuthManager {
         headers: { Host: authority },
         timeoutMs: 15_000,
         rejectUnauthorized,
+        signal,
       })
+      if (signal?.aborted) return { ok: false, error: 'Authentication cancelled' }
       const rawSetCookie = response.headers['set-cookie']
       const setCookies = Array.isArray(rawSetCookie)
         ? rawSetCookie

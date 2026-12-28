@@ -1,17 +1,18 @@
 import type { SessionAttentionFact } from '../attention.ts'
 
 interface CatalogRecord {
-  readonly header: { readonly id: string; readonly origin?: string }
+  readonly header: { readonly id: string; readonly origin?: string; readonly cwd?: string }
 }
 interface LocalSession {
   readonly id: string
   readonly seq?: number
-  readonly header?: { readonly origin?: string }
+  readonly header?: { readonly origin?: string; readonly cwd?: string }
 }
 interface SessionQuery {
   readonly _persistence?: unknown
   readonly _corpus?: { readonly _persistence?: unknown }
   listSessions(signal?: AbortSignal): Promise<readonly CatalogRecord[]>
+  getListMetadata?(session: LocalSession): { readonly blank: boolean }
 }
 interface LocalSessions {
   list(): readonly LocalSession[]
@@ -20,6 +21,7 @@ interface LocalAgents {
   list(): readonly { readonly id: string; readonly status?: string }[]
 }
 interface LocalProjections {
+  getProjections?(session: LocalSession, keys: string[]): { readonly values?: Record<string, unknown> }
   snapshot?(session: LocalSession, keys: string[]): { readonly values: Record<string, unknown> }
 }
 
@@ -89,28 +91,29 @@ export async function readLocalAttentionCatalog(
   const running = new Set(listAgents.call(agents)
     .filter(agent => agent.status === 'running').map(agent => String(agent.id)))
   const projection = resolve('sessionProjections') as LocalProjections | undefined
-  const factFor = (id: string, origin?: string): SessionAttentionFact => {
+  const factFor = (id: string, origin?: string, persistedCwd?: string): SessionAttentionFact => {
     const session = live.get(id)
-    const values = session === undefined ? undefined : projection?.snapshot?.(
-      session, ['sessionListMetadata', 'subagentCatalog'],
-    ).values
+    const project = projection?.getProjections ?? projection?.snapshot
+    const values = session === undefined ? undefined
+      : project?.call(projection, session, ['sessionListMetadata', 'subagentCatalog']).values
     const metadata = values?.sessionListMetadata as { blank?: boolean; cwd?: string } | undefined
+    const cwd = session?.header?.cwd ?? persistedCwd ?? metadata?.cwd
     const children = values?.subagentCatalog
     const runningSubagentCount = Array.isArray(children)
       ? children.filter(child => typeof child?.id === 'string' && running.has(child.id)).length
       : 0
     return {
       sessionId: id, deviceId: 'local', running: running.has(id), origin,
-      blank: session === undefined ? false : metadata?.blank ?? session.seq === 0,
+      blank: session === undefined ? false : query.getListMetadata?.(session).blank ?? metadata?.blank ?? session.seq === 0,
       runningSubagentCount,
-      ...(typeof metadata?.cwd === 'string' && metadata.cwd !== '' ? { cwd: metadata.cwd } : {}),
+      ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}),
     }
   }
 
   const facts = new Map<string, SessionAttentionFact>()
   for (const record of records) {
     const id = String(record.header.id)
-    facts.set(id, factFor(id, record.header.origin))
+    facts.set(id, factFor(id, record.header.origin, record.header.cwd))
   }
   // Include Sessions created after the persistence query sampled its catalog;
   // apply the same metadata/child projection to these new parent rows as well.

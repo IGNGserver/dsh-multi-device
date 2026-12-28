@@ -60,7 +60,7 @@ function count(value: number | undefined): number {
 /**
  * Merge duplicate catalog facts before classifying. Never truncate to a visible
  * sidebar page. `parentSessionId` deliberately plays no role: forks are roots
- * for attention purposes; only explicit subagent origin excludes a row.
+ * for attention purposes; subagents and side conversations have no independent sidebar row.
  * Pending > running (including running children) > unread, exclusively.
  */
 export function selectDeviceAttention(
@@ -80,7 +80,7 @@ export function selectDeviceAttention(
     const runningSelf = previous?.runningSelf === true || fact.running
     const runningChildren = Math.max(previous?.runningChildren ?? 0, count(fact.runningSubagentCount))
     sessions.set(fact.sessionId, {
-      hidden: previous?.hidden === true || fact.archived === true || fact.origin === 'subagent',
+      hidden: previous?.hidden === true || fact.archived === true || fact.origin === 'subagent' || fact.origin === 'side',
       blank: (previous?.blank ?? true) && fact.blank === true,
       running: runningSelf || runningChildren > 0,
       runningSelf,

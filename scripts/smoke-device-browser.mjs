@@ -440,8 +440,8 @@ export async function main() {
       if (!new URL(route.request().url()).pathname.startsWith('/plugins/??') && !route.request().url().includes('/plugins/??')) { await route.continue(); return }
       const response = await route.fetch()
       let body = await response.text()
-      if (body.includes('"@deepseek-ai/dsh-client-ui-workspace"')) {
-        const prefix = `(function(){var loader=window.__ModuleLoader__;if(!loader||typeof loader.load!=='function')return;var load=loader.load;loader.load=function(record){if(record&&record.id==='@deepseek-ai/dsh-client-ui-workspace'&&typeof record.factory==='function'){var factory=record.factory;record={...record,factory:function(require){var exports=factory(require);var apply=exports.apply;if(typeof apply==='function')exports.apply=function(ctx){var result=apply(ctx);window.__DSH_MD_SMOKE_CONTEXT__=ctx;return result};return exports}}}return load.call(this,record)}})();\n`
+      if (body.includes('@deepseek-ai/dsh-client-ui-workspace')) {
+        const prefix = `(function(){var loader=window.__ModuleLoader__;if(!loader||typeof loader.load!=='function')return;var load=loader.load;loader.load=function(record){if(record&&record.id==='@deepseek-ai/dsh-client-ui-workspace'&&typeof record.factory==='function'){var factory=record.factory;record={...record,factory:function(require){var exports=factory(require);var apply=exports.apply;if(typeof apply==='function')exports.apply=function(ctx){var result=apply.apply(this,arguments);window.__DSH_MD_SMOKE_CONTEXT__=ctx;return result};return exports}}}return load.call(this,record)}})();\n`
         body = prefix + body
       }
       await route.fulfill({ response, body })

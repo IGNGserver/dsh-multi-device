@@ -140,6 +140,10 @@ export declare const zh: {
     readonly appBadgeMetricRunning: "运行中";
     readonly appBadgeDotTitle: "运行中时显示圆点";
     readonly appBadgeDotDesc: "当角标数字为 0、但仍有任务在运行时，用系统角标的「点」表示后台有活动（Linux 不支持点，点击无效）。";
+    readonly macMenuBarTitle: "在 macOS 菜单栏显示 DSH";
+    readonly macMenuBarDesc: "点击图标查看各设备的运行、待回复和完成未读数量。勾号表示有已结束的任务尚未查看。";
+    readonly macNotificationsTitle: "任务结束时发送 macOS 通知";
+    readonly macNotificationsDesc: "在运行 DSH 的 Mac 上提示新结束的任务。通知不包含会话内容，受系统通知权限和专注模式控制。";
     readonly fleetSummaryTitle: "标签条显示任务总览";
     readonly fleetSummaryDesc: "在标签条尾部增加一个跨设备汇总胶囊，同时显示运行中 / 需回复 / 完成未读三类计数；点击数字可打开对应会话。默认关闭。";
     readonly fleetSummaryLabel: "全部设备";

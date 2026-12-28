@@ -166,11 +166,10 @@ export function installLocalSessionTracking(source: ClientContextLike): () => vo
   const syncMainSession = (): string | undefined => {
     const list = ctx.sessions?.list.getSnapshot()
     const current = list === undefined ? undefined : currentMainSessionId(list)
-    clientStore.setMainViewVisible(!isGlobalPanelActive())
-    if (isGlobalPanelActive()) return current
-    if (current !== undefined) {
-      void clientStore.reportLocalMainSession(current)
-    }
+    const visible = !isGlobalPanelActive()
+    // Select (or clear) the current Session before enabling automatic reads.
+    if (visible) void clientStore.reportLocalMainSession(current)
+    clientStore.setMainViewVisible(visible)
     return current
   }
 
@@ -272,15 +271,19 @@ function applyClient(ctx: ClientContextLike): void {
     )
   })
 
-  // Replace DSH's page-local completion reminders with the Host-owned set, so
-  // 本机 and every remote device tab share one read model.
+  // Only 0.2 owns a page-local status source on uiSession. 0.3 provides a
+  // separate Cordis service with its own read turns, manual marks and errors.
+  // Leave it intact and keep the multi-device counts in the Host projection.
   ctx.inject(['uiSession'], (readCtx) => {
     readCtx.effect(() => {
       const service = readCtx.uiSession ??
         (readCtx.get?.('uiSession') as { sessionStatus?: SessionStatusSource } | undefined)
+      if (!service || !Object.hasOwn(service, 'sessionStatus')) return
+      const source = service.sessionStatus
+      if (!source || 'readingReady' in source) return
       return installReadStateOverlay({
-        source: service?.sessionStatus,
-        notifyExistingSubscribers: service === undefined ? undefined : existingSessionStatusNotifier(service),
+        source,
+        notifyExistingSubscribers: existingSessionStatusNotifier(service),
         getUnread: () => {
           const snapshot = clientStore.getSnapshot()
           // Before the first Host snapshot arrives, keep DSH's own local

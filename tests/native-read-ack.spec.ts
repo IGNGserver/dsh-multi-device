@@ -39,6 +39,7 @@ function bridgeVm(initial?: { unread?: string[]; readCompletions?: Record<string
   let timerId = 0
   let selected: string | null = null
   let hidden = false
+  let focused = true
   const timers = new Map<number, { at: number; run: () => void }>()
   const windowListeners = new Map<string, (event: unknown) => void>()
   const documentListeners = new Map<string, () => void>()
@@ -67,6 +68,7 @@ function bridgeVm(initial?: { unread?: string[]; readCompletions?: Record<string
       currentScript: { src: 'http://127.0.0.1:1/__md/bridge.js?device=dev' },
       documentElement: {}, querySelector: () => null,
       get visibilityState() { return hidden ? 'hidden' : 'visible' },
+      hasFocus: () => focused,
       addEventListener: (type: string, listener: () => void) => documentListeners.set(type, listener),
     },
     location: { protocol: 'http:', host: '127.0.0.1:1' },
@@ -113,6 +115,7 @@ function bridgeVm(initial?: { unread?: string[]; readCompletions?: Record<string
     get socket() { return Socket.instances.at(-1)! },
     select(id: string | null) { selected = id; selectionListeners.forEach(listener => listener()) },
     visibility(visible: boolean) { hidden = !visible; documentListeners.get('visibilitychange')?.() },
+    focus(value: boolean) { focused = value; if (focused) windowListeners.get('focus')?.({}) },
     parentVisibility(visible: boolean) { windowListeners.get('message')?.({ data: { __dshMdVisibility: true, visible } }) },
     unread(id = 's') { return status.getSnapshot().get(id)?.completionUnread },
     state(ids: string[], tokens?: Record<string, string>) { this.socket.receive({ type: 'read-state', unreadSessionIds: ids, ...(tokens === undefined ? {} : { readCompletions: tokens }) }) },
@@ -205,6 +208,16 @@ describe('native read token and Host-acceptance ACK protocol', () => {
     expect(page.socket.reads()).toEqual([read])
     page.socket.receive(ack(read, { currentCompletionId: 'one' }))
     page.tick(60000)
+    expect(page.socket.reads()).toHaveLength(1)
+  })
+
+  it('requires focus before reading the selected remote conversation', () => {
+    const page = bridgeVm()
+    page.focus(false)
+    page.select('s')
+    page.state(['s'], { s: 'one' })
+    expect(page.socket.reads()).toHaveLength(0)
+    page.focus(true)
     expect(page.socket.reads()).toHaveLength(1)
   })
 

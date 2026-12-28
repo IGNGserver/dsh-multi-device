@@ -17,6 +17,7 @@ import { appendFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readLocalAttentionCatalog } from './host/local-attention.ts'
+import { hasMacDesktop, installMacStatus } from './host/mac-status.ts'
 import { DeviceRegistry } from './host/registry.ts'
 import { sweepStorageLock } from './host/storage-lock.ts'
 import { profileHintFromService, resolveProfileStorage, type ProfileDirectoryHint } from './host/storage.ts'
@@ -144,6 +145,11 @@ interface WorkspaceRegistryLike {
   readonly archivedSessionIds: readonly string[]
 }
 
+interface WebPeer {
+  readonly principal: { readonly kind: string }
+  readonly signal: AbortSignal
+}
+
 function applyHost(
   ctx: Context,
   resolved: Config,
@@ -162,7 +168,8 @@ function applyHost(
       register: (route: {
         kind: 'exact' | 'prefix'
         path: string
-        handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void
+        auth: 'required'
+        handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, peer?: WebPeer) => void
       }) => () => void
     }
   }).webServer
@@ -186,14 +193,14 @@ function applyHost(
   const getLocalSessions = (): {
     list?: () => readonly {
       id: string
-      header?: { createdAt?: number; origin?: 'subagent' }
+      header?: { createdAt?: number; origin?: 'subagent' | 'side' | 'rewind' }
     }[]
   } | undefined => {
     try {
       return (ctx as unknown as { get?: (k: string) => unknown }).get?.('sessions') as {
         list?: () => readonly {
           id: string
-          header?: { createdAt?: number; origin?: 'subagent' }
+          header?: { createdAt?: number; origin?: 'subagent' | 'side' | 'rewind' }
         }[]
       } | undefined
     } catch {
@@ -201,11 +208,15 @@ function applyHost(
     }
   }
 
+  const macStatusAvailable = hasMacDesktop()
+  let macStatus: ReturnType<typeof installMacStatus> | undefined
   const registry = new DeviceRegistry(
     dataFile,
     secretsFile,
     {
       localPort: () => webServer?.port,
+      macStatusAvailable,
+      onSessionCompleted: id => macStatus?.completed(id),
       localSessionCatalog: signal => readLocalAttentionCatalog(
         key => (ctx as unknown as { get?: (key: string) => unknown }).get?.(key), signal,
       ),
@@ -222,7 +233,7 @@ function applyHost(
       localSubagentSessionIds: () => {
         try {
           return (getLocalSessions()?.list?.() ?? [])
-            .filter(s => s.header?.origin === 'subagent')
+            .filter(s => s.header?.origin === 'subagent' || s.header?.origin === 'side')
             .map(s => String(s.id))
         } catch {
           return []
@@ -271,8 +282,8 @@ function applyHost(
     return typeof dispose === 'function' ? dispose : () => {}
   }, 'dsh-multi-device: local session status')
 
-  // A deleted local Session must not leave an unread marker behind: the badge
-  // would keep counting a conversation the sidebar can no longer open.
+  // In 0.3 leaving the live registry can just mean a persisted Session was
+  // detached. Only the complete local catalog can confirm deletion.
   ctx.effect(() => {
     const on = (ctx as unknown as {
       on?: (event: string, listener: (sessionId: string) => void) => (() => void) | void
@@ -280,7 +291,7 @@ function applyHost(
     if (typeof on !== 'function') return () => {}
     const dispose = on.call(ctx, 'api-session/removed', (sessionId) => {
       if (typeof sessionId === 'string' && sessionId !== '') {
-        registry.forgetLocalSession(sessionId)
+        void registry.observeLocalSessionDetached()
       }
     })
     return typeof dispose === 'function' ? dispose : () => {}
@@ -290,14 +301,19 @@ function applyHost(
     const on = (ctx as unknown as { on?: (event: string, listener: (...args: any[]) => void) => (() => void) | void }).on
     if (typeof on !== 'function') return () => {}
     const disposers = [
-      on.call(ctx, 'api-session/added', (summary: { sessionId?: string; running?: boolean; blank?: boolean; origin?: string }) => {
+      on.call(ctx, 'api-session/added', (summary: { sessionId?: string; running?: boolean; blank?: boolean; origin?: string; cwd?: string }) => {
         if (typeof summary?.sessionId === 'string') registry.observeLocalSessionAdded({
           sessionId: summary.sessionId, deviceId: 'local', running: summary.running === true,
-          blank: summary.blank, origin: summary.origin,
+          blank: summary.blank, origin: summary.origin, cwd: summary.cwd,
         })
       }),
       on.call(ctx, 'api-session/activity', () => { void registry.refreshLocalCatalog() }),
       on.call(ctx, 'workspace/changed', () => { void registry.refreshLocalCatalog() }),
+      on.call(ctx, 'domain/changed', (change: { domain?: string; table?: string; operation?: string }) => {
+        if (change?.domain === 'workspace' && change.table === '' && change.operation === 'put') {
+          void registry.refreshLocalCatalog()
+        }
+      }),
     ]
     return () => { for (const off of disposers) if (typeof off === 'function') off() }
   }, 'dsh-multi-device: local catalog updates')
@@ -311,8 +327,7 @@ function applyHost(
       let gateway: { pendingRemoteEvents?: unknown } | undefined
       try { gateway = (ctx as unknown as { get?: (key: string) => unknown }).get?.('typertGateway') as typeof gateway } catch { return }
       const pending = gateway?.pendingRemoteEvents
-      if (!(pending instanceof Map)) return
-      if (pending.size === 0) {
+      if (!(pending instanceof Map) || pending.size === 0) {
         if (!lastHadPending) return
         lastHadPending = false
         registry.observeLocalPending([])
@@ -336,10 +351,7 @@ function applyHost(
     return () => clearInterval(timer)
   }, 'dsh-multi-device: local pending compatibility')
 
-  // 1. Mount Control Plane HTTP + SSE routes.
-  // Re-read `connection` per request and call `requestRejection` as a method.
-  // Detaching it (`const reject = connection.requestRejection; reject(...)`)
-  // drops Cordis's traceable receiver and crashes the desktop host.
+  // Keep the 0.2 connection fence and the loopback/origin checks on both generations.
   const admitRequest = (req: import('node:http').IncomingMessage): boolean =>
     admitMultiDeviceRequest(ctx, req)
 
@@ -347,31 +359,37 @@ function applyHost(
 
   ctx.effect(() => {
     const disposers: Array<() => void> = []
+    const routes = new AbortController()
+    const dispose = (): void => {
+      routes.abort()
+      for (const remove of disposers) remove()
+    }
     try {
-      disposers.push(
-        webServer.register({
+      for (const path of [MULTI_DEVICE_API_PATH, MULTI_DEVICE_EVENTS_PATH]) {
+        disposers.push(webServer.register({
           kind: 'exact',
-          path: MULTI_DEVICE_API_PATH,
-          handler: (req, res) => {
-            void controlPlane.handleApiHttp(req, res)
+          path,
+          auth: 'required',
+          handler: (req, res, ...admission) => {
+            // 0.2 dispatches (req, res). 0.3 supplies the admitted Peer as
+            // argument three. Device credentials are an owner-only surface.
+            const peer = admission[0]
+            if (admission.length && (peer?.principal?.kind !== 'owner' || peer.signal.aborted)) {
+              res.writeHead(403)
+              res.end('forbidden')
+              return
+            }
+            if (path === MULTI_DEVICE_API_PATH) return controlPlane.handleApiHttp(req, res)
+            controlPlane.handleEventsSse(req, res, peer === undefined
+              ? routes.signal : AbortSignal.any([routes.signal, peer.signal]))
           },
-        }),
-      )
-      disposers.push(
-        webServer.register({
-          kind: 'exact',
-          path: MULTI_DEVICE_EVENTS_PATH,
-          handler: (req, res) => {
-            controlPlane.handleEventsSse(req, res)
-          },
-        }),
-      )
+        }))
+      }
     } catch (error) {
-      console.error('[dsh-multi-device] Failed to register control-plane routes:', error)
+      dispose()
+      throw error
     }
-    return () => {
-      for (const dispose of disposers) dispose()
-    }
+    return dispose
   }, 'dsh-multi-device: control-plane routes')
 
   // 2. Start configured device connections & Native Mode proxies
@@ -379,12 +397,18 @@ function applyHost(
     registry.startAll()
     return () => {
       registry.dispose()
-      void registry.flushPersistence().catch(error => {
+      return registry.flushPersistence().catch(error => {
         console.error('[dsh-multi-device] Failed to flush catalog persistence:', error)
       })
     }
   }, 'dsh-multi-device: device registry')
 
+  if (macStatusAvailable) {
+    ctx.effect(() => {
+      macStatus = installMacStatus(registry, new URL('../macos/status.js', import.meta.url), () => webServer.getOrigin?.())
+      return () => macStatus?.dispose()
+    }, 'dsh-multi-device: macOS task status')
+  }
 }
 
 export * from './contract.ts'

@@ -26,7 +26,7 @@ export interface RemoteSessionSummary {
     readonly running: boolean;
     readonly blank: boolean;
     readonly parentSessionId?: string;
-    readonly origin?: 'subagent';
+    readonly origin?: 'subagent' | 'side' | 'rewind';
     readonly cwd?: string;
     readonly projections?: {
         readonly kind: 'cached' | 'sequenced';
@@ -260,6 +260,7 @@ export declare class RemoteDeviceClient {
     private handshakeAndLoadInitial;
     private runProtocol02Streams;
     private pump02RemoteEvents;
+    private checkDetachedSessions;
     private handle02EmitEvent;
     private pump02WorkspaceFollow;
     private pump02SessionControl;

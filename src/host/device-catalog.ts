@@ -21,7 +21,7 @@ export function parseSessionSummary(value: unknown, legacy = false): RemoteSessi
   if (value.running !== undefined && typeof value.running !== 'boolean') return undefined
   if (value.blank !== undefined && typeof value.blank !== 'boolean') return undefined
   if (value.parentSessionId !== undefined && !sessionId(value.parentSessionId)) return undefined
-  if (value.origin !== undefined && value.origin !== 'subagent') return undefined
+  if (value.origin !== undefined && value.origin !== 'subagent' && value.origin !== 'side' && value.origin !== 'rewind') return undefined
   if (value.cwd !== undefined && typeof value.cwd !== 'string') return undefined
   const projection = value.projections
   return {
@@ -31,7 +31,7 @@ export function parseSessionSummary(value: unknown, legacy = false): RemoteSessi
     running: value.running === true,
     blank: value.blank === true,
     ...(typeof value.parentSessionId === 'string' ? { parentSessionId: value.parentSessionId } : {}),
-    ...(value.origin === 'subagent' ? { origin: 'subagent' as const } : {}),
+    ...(value.origin === undefined ? {} : { origin: value.origin }),
     ...(typeof value.cwd === 'string' ? { cwd: value.cwd } : {}),
     ...(isCatalogRecord(projection) && sequence(projection.asOfSeq) && isCatalogRecord(projection.values) &&
       (projection.kind === 'cached' || projection.kind === 'sequenced' || legacy)
@@ -358,17 +358,28 @@ export class DeviceCatalog {
       this.syncControlHints()
       return updates
     }
-    if (frame.type !== 'projection' || !sessionId(frame.sessionId) || typeof frame.key !== 'string' || !sequence(frame.seq) || frame.seq < 0) return undefined
-    if (retainOnlyHintKeys && !isHintKey(frame.key)) return undefined
+    if (frame.type !== 'projection' || !sessionId(frame.sessionId) || !sequence(frame.seq) || frame.seq < 0) return undefined
+    // 0.3 sends all changes for one event at the same sequence number.
+    // Retain independent watermarks so one newer hint cannot mask another.
+    const changes = Array.isArray(frame.changes) ? frame.changes
+      : frame.changes === undefined ? [{ key: frame.key, val: frame.value }] : []
     const existing = this.projections.get(frame.sessionId)
     const sequences = this.projectionSequences.get(frame.sessionId) ?? new Map<string, number>()
-    const watermark = sequences.get(frame.key) ?? this.projectionBaselines.get(frame.sessionId) ?? -1
-    if (frame.seq <= watermark) return undefined
-    const value = namespace(frame.key, frame.value)
-    sequences.set(frame.key, frame.seq)
+    const baseline = this.projectionBaselines.get(frame.sessionId) ?? -1
+    for (const change of changes) {
+      if (!isCatalogRecord(change) || typeof change.key !== 'string' || !Object.hasOwn(change, 'val')) continue
+      const { key } = change
+      if ((retainOnlyHintKeys && !isHintKey(key)) || frame.seq <= (sequences.get(key) ?? baseline)) continue
+      updates.push({ sessionId: frame.sessionId, key, value: namespace(key, change.val), seq: frame.seq })
+    }
+    if (updates.length === 0) return undefined
+    for (const { key } of updates) sequences.set(key, frame.seq)
     this.projectionSequences.set(frame.sessionId, sequences)
-    this.projections.set(frame.sessionId, { asOfSeq: Math.max(existing?.asOfSeq ?? -1, frame.seq), values: { ...existing?.values, [frame.key]: value } })
-    if (isHintKey(frame.key)) this.syncControlHints(frame.sessionId)
-    return [{ sessionId: frame.sessionId, key: frame.key, value, seq: frame.seq }]
+    this.projections.set(frame.sessionId, {
+      asOfSeq: Math.max(existing?.asOfSeq ?? -1, frame.seq),
+      values: { ...existing?.values, ...Object.fromEntries(updates.map(({ key, value }) => [key, value])) },
+    })
+    if (updates.some(({ key }) => isHintKey(key))) this.syncControlHints(frame.sessionId)
+    return updates
   }
 }

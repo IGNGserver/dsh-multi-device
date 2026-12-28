@@ -23,6 +23,27 @@ function deferred<T>() {
 }
 
 describe('registry authoritative attention integration', () => {
+  it('publishes live completion transitions once and never replays restored reminders', async () => {
+    const finished: string[] = []
+    const provider = {
+      localSessionCatalog: async () => [fact('s')],
+      onSessionCompleted: (id: string) => finished.push(id),
+    }
+    const { registry, dir } = make(provider)
+    await registry.refreshLocalCatalog()
+    registry.observeLocalSessionStatus('s', false)
+    registry.observeLocalSessionStatus('s', true)
+    registry.observeLocalSessionStatus('s', false)
+    registry.observeLocalSessionStatus('s', false)
+    registry.updateUiPreferences({ macNotifications: false, macMenuBar: false })
+    registry.dispose()
+    const reloaded = make(provider, dir).registry
+    await reloaded.refreshLocalCatalog()
+    expect(reloaded.ui()).toMatchObject({ macMenuBar: false, macNotifications: false })
+    expect(reloaded.snapshot().attentionByDevice?.local.unreadSessionIds).toEqual(['s'])
+    expect(finished).toEqual(['s'])
+  })
+
   it('prunes a persisted deleted local unread only after a successful complete query', async () => {
     const first = make()
     first.registry.observeLocalSessionStatus('gone', true)
@@ -54,6 +75,22 @@ describe('registry authoritative attention integration', () => {
     await query
     expect(registry.snapshot().attentionByDevice?.local.runningSessionIds).toEqual(['s'])
     expect(registry.snapshot().attentionByDevice?.local.eligibleSessionIds).toEqual(['s'])
+  })
+
+  it('confirms disposal against a fresh persisted catalog even during an older query', async () => {
+    const pending = deferred<readonly SessionAttentionFact[]>()
+    let queries = 0
+    const registry = make({ localSessionCatalog: async () => ++queries === 1 ? pending.promise : [fact('cold')] }).registry
+    const query = registry.refreshLocalCatalog()
+    for (const id of ['cold', 'gone']) {
+      registry.observeLocalSessionStatus(id, true)
+      registry.observeLocalSessionStatus(id, false)
+    }
+    const detached = [registry.observeLocalSessionDetached(), registry.observeLocalSessionDetached()]
+    pending.resolve([fact('cold'), fact('gone')])
+    await Promise.all([query, ...detached])
+    expect(queries).toBe(2)
+    expect(registry.snapshot().attentionByDevice?.local.unreadSessionIds).toEqual(['cold'])
   })
 
   it('rejects late local catalog writes after disposal', async () => {

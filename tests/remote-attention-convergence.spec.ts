@@ -27,13 +27,14 @@ function config(baseUrl = 'http://127.0.0.1:1'): DeviceConfig {
 }
 function callbacks(): RemoteDeviceCallbacks {
   return {
-    onStateChanged: vi.fn(), onRemoteEventFrame: vi.fn(), onControlProjectionFrame: vi.fn(),
+    onStateChanged: vi.fn(), onAuthState: vi.fn(), onRemoteEventFrame: vi.fn(), onControlProjectionFrame: vi.fn(),
     onWorkspacesChanged: vi.fn(), onGitRemotesDiscovered: vi.fn(), onModelCatalogChanged: vi.fn(),
   }
 }
 type RpcResult = { ok: true; value: unknown; httpStatus: number } | { ok: false; httpStatus: number; error: { code: string; message: string } }
 type Internals = {
   protocolVersion: string
+  remoteDshVersion?: string
   catalog: DeviceCatalog
   state: string
   baselineGeneration: number | undefined
@@ -41,6 +42,7 @@ type Internals = {
   pendingInteractions: Map<string, RemotePendingInteraction>
   projectionsBySession: Map<string, { asOfSeq: number; values: Record<string, unknown> }>
   rawRpcPost: (path: string, payload: unknown, signal?: AbortSignal) => Promise<RpcResult>
+  rawRpcPostOnce: (path: string, payload: unknown, signal?: AbortSignal) => Promise<RpcResult>
   handle02EmitEvent: (event: string, args: unknown[]) => void
   pump02RemoteEvents: (signal: AbortSignal, epoch?: number, onReady?: () => void) => Promise<void>
   pump02SessionControl: (signal: AbortSignal) => Promise<void>
@@ -64,6 +66,51 @@ const success = (items: RemoteSessionSummary[]): RpcResult => ({ ok: true, value
 
 // Private seams deliberately keep these races scheduler-controlled, not timer-driven.
 describe('RemoteDeviceClient catalog convergence', () => {
+  it('keeps shared authentication alive when only the initiating RPC is cancelled', async () => {
+    const { inner, auth, cb } = fixture()
+    const recovery = deferred<{ ok: true }>()
+    const authenticate = vi.spyOn(auth, 'ensureAuthenticated').mockReturnValue(recovery.promise)
+    const denied: RpcResult = { ok: false, httpStatus: 401, error: { code: 'unauthorized', message: 'expired' } }
+    const post = vi.spyOn(inner, 'rawRpcPostOnce')
+      .mockResolvedValueOnce(denied).mockResolvedValueOnce(denied).mockResolvedValueOnce(success([]))
+    const caller = new AbortController()
+    const first = inner.rawRpcPost('session/list', {}, caller.signal)
+    const second = inner.rawRpcPost('session/list', {})
+    await Promise.resolve()
+    expect(authenticate).toHaveBeenCalledTimes(1)
+    caller.abort()
+    expect(authenticate.mock.calls[0]![3]?.aborted).toBe(false)
+    recovery.resolve({ ok: true })
+    expect(await first).toEqual(denied)
+    expect(await second).toEqual(success([]))
+    expect(post).toHaveBeenCalledTimes(3)
+    expect(cb.onAuthState).toHaveBeenLastCalledWith(ID, 'ok')
+  })
+
+  it('confirms 0.3 detachments against a post-event list and only removes missing sessions', async () => {
+    const { client, inner, cb } = fixture()
+    inner.remoteDshVersion = '0.3.0-rc.4'
+    const items = [summary('cold'), summary('gone')]
+    inner.catalog.replaceSessions(items)
+    const response = deferred<RpcResult>()
+    const post = vi.spyOn(inner, 'rawRpcPost')
+      .mockReturnValueOnce(response.promise)
+      .mockResolvedValueOnce(success([summary('cold', { agentAvailable: false })]))
+    const first = client.refreshSessionCatalog()
+    await Promise.resolve()
+    inner.handle02EmitEvent('api-session/removed', ['cold'])
+    inner.handle02EmitEvent('api-session/removed', ['gone'])
+    expect(cb.onRemoteEventFrame).not.toHaveBeenCalled()
+    response.resolve(success(items))
+    await first
+    await vi.waitFor(() => expect(client.sessionSummaries()).toHaveLength(1))
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(client.sessionSummaries()[0]).toMatchObject({ sessionId: 'cold', agentAvailable: false })
+    const removals = vi.mocked(cb.onRemoteEventFrame).mock.calls.filter(([, frame]) =>
+      frame.type === 'emit' && frame.event === 'api-session/removed')
+    expect(removals).toHaveLength(1)
+  })
+
   it('shares one request and replays added/removed/status/activity in order without duplicate live events', async () => {
     const { client, inner, cb } = fixture()
     inner.catalog.replaceSessions([summary('s', { running: true }), summary('removed')])

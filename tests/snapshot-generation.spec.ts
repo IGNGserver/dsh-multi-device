@@ -309,6 +309,23 @@ describe('visible completion acknowledgement', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('keeps completions unread in an unfocused window and retries on focus', async () => {
+    vi.useFakeTimers()
+    let focused = false
+    const win = new EventTarget()
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible', hasFocus: () => focused }))
+    vi.stubGlobal('window', win)
+    const value = store()
+    const { calls } = transport(() => new Promise(() => {}))
+    value.start()
+    await value.setActiveSession('s')
+    ingest(value, snapshot(value, 1, undefined, { unreadSessionIds: ['s'] }))
+    expect(calls.filter(call => call.action === 'markSessionRead')).toHaveLength(0)
+    focused = true
+    win.dispatchEvent(new Event('focus'))
+    expect(calls.filter(call => call.action === 'markSessionRead')).toHaveLength(1)
+  })
+
   it('does not clear an obscured main view, but clears immediately when the view is shown', async () => {
     vi.useFakeTimers()
     const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
