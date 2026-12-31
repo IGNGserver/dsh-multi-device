@@ -202,7 +202,7 @@ jobs:
         if: contains(fromJSON('["0.2.1-rc.5","0.2.2-rc.5","0.3.0-rc.4"]'), matrix.dsh)
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-driver" --no-audit --no-fund playwright@1.61.1
-          "$RUNNER_TEMP/browser-driver/node_modules/.bin/playwright" install ${{ runner.environment == 'self-hosted' && '' || '--with-deps' }} chromium
+          "$RUNNER_TEMP/browser-driver/node_modules/.bin/playwright" install ${{ runner.environment != 'self-hosted' && '--with-deps' || '' }} chromium
       - name: Qualify the device tab strip in an official browser
         if: contains(fromJSON('["0.2.1-rc.5","0.2.2-rc.5","0.3.0-rc.4"]'), matrix.dsh)
         env:
