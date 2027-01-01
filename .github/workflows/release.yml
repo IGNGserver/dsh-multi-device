@@ -86,7 +86,7 @@ jobs:
 
           # 2. Full standalone bundle archive
           tar -czf "release-assets/dsh-multi-device-bundle-v${version}.tar.gz" \
-            package.json cordis.patch.yml VERSION README.md RELEASE.md LICENSE icon.svg locale lib macos/status.js src stubs
+            package.json cordis.patch.yml VERSION README.md RELEASE.md LICENSE icon.svg locale lib macos/status.applescript src stubs
 
           # 3. Generate SHA-256 checksums
           (

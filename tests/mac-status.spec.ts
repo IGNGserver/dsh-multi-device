@@ -56,7 +56,7 @@ describe('macOS task status', () => {
     spawn.mockReturnValue(child)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const host = installMacStatus({ snapshot, onSnapshotChanged: () => () => {} },
-      new URL('../macos/status.js', import.meta.url), () => 'https://remote.invalid')
+      new URL('../macos/status.applescript', import.meta.url), () => 'https://remote.invalid')
     try {
       vi.advanceTimersByTime(200)
       expect(JSON.parse(stdin.write.mock.calls[0]![0]).origin).toBe('')
@@ -91,11 +91,13 @@ describe('macOS task status', () => {
     let update = (): void => {}
     const host = installMacStatus({
       snapshot, onSnapshotChanged: listener => { update = listener; return off },
-    }, new URL('../macos/status.js', import.meta.url), () => 'http://localhost:3080/?token=private')
+    }, new URL('../macos/status.applescript', import.meta.url), () => 'http://localhost:3080/?token=private')
     update()
     vi.advanceTimersByTime(200)
     expect(spawn).toHaveBeenCalledTimes(1)
     expect(spawn.mock.calls[0]?.[0]).toBe('/usr/bin/osascript')
+    expect(spawn.mock.calls[0]?.[1]?.slice(0, 2)).toEqual(['-l', 'AppleScript'])
+    expect(String(spawn.mock.calls[0]?.[1]?.[2])).toMatch(/macos[\\/]status\.applescript$/)
     expect(JSON.parse(stdin.write.mock.calls[0]![0])).toMatchObject({ completed: 0, origin: 'http://localhost:3080' })
     update()
     vi.advanceTimersByTime(200)

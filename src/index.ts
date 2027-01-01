@@ -405,7 +405,7 @@ function applyHost(
 
   if (macStatusAvailable) {
     ctx.effect(() => {
-      macStatus = installMacStatus(registry, new URL('../macos/status.js', import.meta.url), () => webServer.getOrigin?.())
+      macStatus = installMacStatus(registry, new URL('../macos/status.applescript', import.meta.url), () => webServer.getOrigin?.())
       return () => macStatus?.dispose()
     }, 'dsh-multi-device: macOS task status')
   }

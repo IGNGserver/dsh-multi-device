@@ -85,7 +85,7 @@ export function installMacStatus(
     child.once('close', () => clearTimeout(deadline))
   }
   const start = (): Helper => {
-    const child = spawn('/usr/bin/osascript', ['-l', 'JavaScript', fileURLToPath(script), icon], {
+    const child = spawn('/usr/bin/osascript', ['-l', 'AppleScript', fileURLToPath(script), icon], {
       stdio: ['pipe', 'ignore', 'ignore'],
       env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin' },
     })
