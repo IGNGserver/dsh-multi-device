@@ -14,8 +14,8 @@ assert.equal(manifest.dependencies?.ssh2, undefined)
 assert.equal(manifest.optionalDependencies?.ssh2, undefined)
 assert.equal(manifest.peerDependenciesMeta.ssh2.optional, true)
 assert.equal(manifest.scripts.prepare, undefined, 'End users install prebuilt packages without a prepare script')
-const required = ['package.json', 'VERSION', 'cordis.patch.yml', 'README.md', 'RELEASE.md', 'LICENSE', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'macos/status.js']
-assert.ok(manifest.files.includes('macos/status.js') && statSync(resolve(root, 'macos/status.js')).isFile(),
+const required = ['package.json', 'VERSION', 'cordis.patch.yml', 'README.md', 'RELEASE.md', 'LICENSE', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'macos/status.applescript']
+assert.ok(manifest.files.includes('macos/status.applescript') && statSync(resolve(root, 'macos/status.applescript')).isFile(),
   'The macOS status helper must ship with the host')
 for (const language of ['en', 'zh']) {
   const { meta } = JSON.parse(readFileSync(resolve(root, `locale/${language}.json`), 'utf8'))
