@@ -41,6 +41,7 @@ export function fleetAttentionView(snapshot: MultiDeviceSnapshot): DeviceAttenti
   }
 
   const eligible = new Set<string>()
+  const failed = new Set<string>()
   const running = new Set<string>()
   const pending = new Set<string>()
   const unread = new Set<string>()
@@ -54,6 +55,7 @@ export function fleetAttentionView(snapshot: MultiDeviceSnapshot): DeviceAttenti
     included = true
     if (!view.fresh) fresh = false
     for (const sessionId of view.eligibleSessionIds) eligible.add(sessionId)
+    for (const sessionId of view.failedSessionIds ?? []) failed.add(sessionId)
     for (const sessionId of view.pendingSessionIds) pending.add(sessionId)
     for (const sessionId of view.unreadSessionIds) unread.add(sessionId)
     for (const sessionId of view.runningSessionIds) {
@@ -67,6 +69,7 @@ export function fleetAttentionView(snapshot: MultiDeviceSnapshot): DeviceAttenti
   if (!included) return undefined
   return {
     eligibleSessionIds: [...eligible],
+    failedSessionIds: [...failed],
     runningSessionIds: [...running],
     pendingSessionIds: [...pending],
     unreadSessionIds: [...unread],

@@ -100,7 +100,7 @@ describe('taskbar summary follows the tab capsule', () => {
       },
       unreadSessionIds: ['b'],
     })
-    expect(tally).toEqual({ running: 3, pending: 1, unread: 1 })
+    expect(tally).toEqual({ failed: 0, running: 3, pending: 1, unread: 1 })
   })
 
   it('counts a Session once even if two device views claim it', () => {
@@ -124,7 +124,7 @@ describe('taskbar summary follows the tab capsule', () => {
       unreadSessionIds: ['u1', 'u2'],
       archivedSessionIds: ['u2'],
     })
-    expect(tally).toEqual({ running: 3, pending: 1, unread: 1 })
+    expect(tally).toEqual({ failed: 0, running: 3, pending: 1, unread: 1 })
     // An empty projection is not an authoritative zero either.
     expect(tallyTaskbarSessions({
       devices: [device({ runningSessionCount: 1 })],
@@ -223,10 +223,10 @@ describe('window title', () => {
       },
       unreadSessionIds: ['b', 'md~dev-1~u'],
     }
-    expect(tallyTaskbarSessions(input, { deviceIds: new Set(['local']) })).toEqual({ running: 1, pending: 0, unread: 1 })
-    expect(tallyTaskbarSessions(input, { deviceIds: new Set(['dev-1']) })).toEqual({ running: 1, pending: 0, unread: 0 })
-    expect(formatTaskbarSummary({ running: 2, pending: 0, unread: 1 }, zhT))
-      .toBe('2跑 1结')
+    expect(tallyTaskbarSessions(input, { deviceIds: new Set(['local']) })).toEqual({ failed: 0, running: 1, pending: 0, unread: 1 })
+    expect(tallyTaskbarSessions(input, { deviceIds: new Set(['dev-1']) })).toEqual({ failed: 0, running: 1, pending: 0, unread: 0 })
+    expect(formatTaskbarSummary({ failed: 1, running: 2, pending: 0, unread: 1 }, zhT))
+      .toBe('1错 2跑 1结')
   })
 })
 
@@ -238,7 +238,7 @@ describe('shared title/badge tally', () => {
       local: attention({ runningSessionIds: ['r'], unreadSessionIds: ['u'] }),
     }
     const snap = snapshot({ crossHostReadState: false, taskbarSummary: false }, attentionByDevice)
-    expect(resolveScopedTally({ snapshot: snap })).toEqual({ running: 1, pending: 0, unread: 1 })
+    expect(resolveScopedTally({ snapshot: snap })).toEqual({ failed: 0, running: 1, pending: 0, unread: 1 })
   })
 
   it('applies the same active/workspace scopes the title uses', () => {
@@ -255,7 +255,7 @@ describe('shared title/badge tally', () => {
       devices: [device({ id: DeviceId('dev-1') })],
     }
     expect(resolveScopedTally({ snapshot: active, activeDeviceId: DeviceId('dev-1') }))
-      .toEqual({ running: 1, pending: 0, unread: 0 })
+      .toEqual({ failed: 0, running: 1, pending: 0, unread: 0 })
   })
 })
 

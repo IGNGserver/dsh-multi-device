@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 class ElementMock {
-  readonly events = new Map<string, () => void>()
+  readonly events = new Map<string, (event?: unknown) => void>()
   readonly children: ElementMock[] = []
   readonly attributes = new Map<string, string>()
   className = ''
@@ -41,9 +41,9 @@ class ElementMock {
   setAttribute(key: string, value: string) { this.attributes.set(key, value) }
   appendChild(value: ElementMock) { this.children.push(value) }
   executeJavaScript = vi.fn(async (_code: string) => undefined)
-  addEventListener(name: string, callback: () => void) {
+  addEventListener(name: string, callback: (event?: unknown) => void) {
     const previous = this.events.get(name)
-    this.events.set(name, () => { previous?.(); callback() })
+    this.events.set(name, (event?: unknown) => { previous?.(event); callback(event) })
   }
   querySelector() { return null }
 }
@@ -94,6 +94,20 @@ describe('mounted Electron frame lifecycle (real React effects)', () => {
     expect(acquire).toHaveBeenCalledTimes(2)
     act(() => h.renderer.unmount())
     expect(h.release.mock.calls.map(([lease]) => lease)).toEqual(['a', 'b'])
+  })
+
+  it('ignores ERR_ABORTED and subframe did-fail-load events without downgrading to iframe', async () => {
+    const acquire = vi.fn().mockResolvedValueOnce({ lease: 'keep', partition: 'p' })
+    const h = await frameHarness(acquire)
+    await act(async () => {
+      h.guests[0].events.get('did-fail-load')?.({ errorCode: -3, isMainFrame: true })
+      h.guests[0].events.get('did-fail-load')?.({ errorCode: -105, isMainFrame: false })
+      await flush()
+    })
+    expect(h.release).not.toHaveBeenCalled()
+    expect(h.renderer.root.findAllByType('iframe')).toHaveLength(0)
+    act(() => h.renderer.unmount())
+    expect(h.release).toHaveBeenCalledExactlyOnceWith('keep')
   })
 
   it('releases a late acquisition once without attaching after unmount', async () => {

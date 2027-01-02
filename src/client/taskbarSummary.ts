@@ -33,8 +33,8 @@ import {
 import type { MultiDeviceLocaleKey } from './locales.ts'
 import { countableUnreadIds } from './unreadCounts.ts'
 
-/** The three categories the device capsule shows, in title order. */
-export const TASKBAR_SEGMENT_ORDER = ['running', 'pending', 'unread'] as const
+/** The four categories the device capsule shows, in title order. */
+export const TASKBAR_SEGMENT_ORDER = ['failed', 'running', 'pending', 'unread'] as const
 
 export type TaskbarSegmentCategory = (typeof TASKBAR_SEGMENT_ORDER)[number]
 
@@ -46,12 +46,13 @@ export interface TaskbarSegment {
 
 /** Per-category totals across every device. */
 export interface TaskbarTally {
+  readonly failed?: number
   readonly running: number
   readonly pending: number
   readonly unread: number
 }
 
-export const EMPTY_TALLY: TaskbarTally = { running: 0, pending: 0, unread: 0 }
+export const EMPTY_TALLY: TaskbarTally = { failed: 0, running: 0, pending: 0, unread: 0 }
 
 /**
  * Fields the tally reads. Narrower than {@link MultiDeviceSnapshot} on purpose:
@@ -109,16 +110,18 @@ export function tallyTaskbarSessions(
   )
   const attention = input.attentionByDevice
   if (attention !== undefined && Object.keys(attention).length > 0) {
+    const failed = new Set<string>()
     const running = new Set<string>()
     const pending = new Set<string>()
     const unread = new Set<string>()
     for (const [deviceId, view] of Object.entries(attention)) {
       if (view === undefined || disabledDeviceIds.has(deviceId) || !inScope(deviceId)) continue
+      for (const sessionId of view.failedSessionIds ?? []) if (includeSession(sessionId)) failed.add(sessionId)
       for (const sessionId of view.runningSessionIds) if (includeSession(sessionId)) running.add(sessionId)
       for (const sessionId of view.pendingSessionIds) if (includeSession(sessionId)) pending.add(sessionId)
       for (const sessionId of view.unreadSessionIds) if (includeSession(sessionId)) unread.add(sessionId)
     }
-    return { running: running.size, pending: pending.size, unread: unread.size }
+    return { failed: failed.size, running: running.size, pending: pending.size, unread: unread.size }
   }
   const enabledDevices = input.devices.filter(device => device.enabled !== false && inScope(device.id))
   const running = enabledDevices.reduce((sum, device) => sum + finiteCount(device.runningSessionCount), 0)
@@ -133,22 +136,24 @@ export function tallyTaskbarSessions(
     input.archivedSessionIds,
     input.subagentSessionIds,
   ).size
-  return { running, pending, unread }
+  return { failed: 0, running, pending, unread }
 }
 
-/** True when nothing is running, waiting or unread. */
+/** True when nothing is failed, running, waiting or unread. */
 export function tallyIsEmpty(tally: TaskbarTally): boolean {
-  return tally.running === 0 && tally.pending === 0 && tally.unread === 0
+  return (tally.failed ?? 0) === 0 && tally.running === 0 && tally.pending === 0 && tally.unread === 0
 }
 
 /** Non-zero categories in title order; a quiet strip produces an empty list. */
 export function taskbarSegments(tally: TaskbarTally): TaskbarSegment[] {
-  return TASKBAR_SEGMENT_ORDER.flatMap(category => (
-    tally[category] > 0 ? [{ category, count: tally[category] }] : []
-  ))
+  return TASKBAR_SEGMENT_ORDER.flatMap(category => {
+    const value = category === 'failed' ? (tally.failed ?? 0) : tally[category]
+    return value > 0 ? [{ category, count: value }] : []
+  })
 }
 
 const SEGMENT_KEY: Record<TaskbarSegmentCategory, MultiDeviceLocaleKey> = {
+  failed: 'taskbarFailedSegment',
   running: 'taskbarRunningSegment',
   pending: 'taskbarPendingSegment',
   unread: 'taskbarUnreadSegment',

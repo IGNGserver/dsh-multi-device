@@ -44,14 +44,15 @@ export type AppBadgeSpec =
 export function normalizeAppBadgeMetric(value: unknown): AppBadgeMetric {
   return typeof value === 'string' && (APP_BADGE_METRICS as readonly string[]).includes(value)
     ? (value as AppBadgeMetric)
-    : 'unread'
+    : 'actionable'
 }
 
-/** The raw count behind one metric; `actionable` sums pending and unread. */
+/** The raw count behind one metric; `actionable` sums failed, pending and unread. */
 export function countForAppBadge(tally: TaskbarTally, metric: AppBadgeMetric): number {
   switch (metric) {
+    case 'failed': return tally.failed ?? 0
     case 'pending': return tally.pending
-    case 'actionable': return tally.pending + tally.unread
+    case 'actionable': return (tally.failed ?? 0) + tally.pending + tally.unread
     case 'running': return tally.running
     case 'unread':
     default: return tally.unread
@@ -178,6 +179,13 @@ export function installAppBadge(options: InstallAppBadgeOptions): () => void {
     }
   }
 
+  const onFocus = (): void => {
+    applied = undefined
+    apply()
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', onFocus)
+  }
   const unsubscribe = options.subscribe(apply)
   const unhook = (options.listenPageHide ?? defaultPageHideHook)(() => {
     // The page is going away (reload/close). Clear only our own value so the
@@ -191,6 +199,9 @@ export function installAppBadge(options: InstallAppBadgeOptions): () => void {
     disposed = true
     unsubscribe()
     unhook()
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('focus', onFocus)
+    }
     clearOwn()
     recordAppBadgeStatus('idle')
   }

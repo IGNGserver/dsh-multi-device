@@ -216,7 +216,7 @@ function applyHost(
     {
       localPort: () => webServer?.port,
       macStatusAvailable,
-      onSessionCompleted: id => macStatus?.completed(id),
+      onSessionEvent: event => macStatus?.notifyEvent(event),
       localSessionCatalog: signal => readLocalAttentionCatalog(
         key => (ctx as unknown as { get?: (key: string) => unknown }).get?.(key), signal,
       ),
@@ -265,6 +265,22 @@ function applyHost(
   } catch {
     // Best-effort: the status event path still covers later transitions.
   }
+
+  // Observe DSH 0.3 `turn/end` errors so failed runs are surfaced as failed
+  // instead of being misreported as completed.
+  ctx.effect(() => {
+    const on = (ctx as unknown as {
+      on?: (event: string, listener: (session: { id?: string }, ev: { type?: string; data?: { reason?: { kind?: string } } }) => void) => (() => void) | void
+    }).on
+    if (typeof on !== 'function') return () => {}
+    const dispose = on.call(ctx, 'session/event', (session, ev) => {
+      if (ev?.type !== 'turn/end') return
+      const sessionId = typeof session?.id === 'string' ? session.id : ''
+      if (sessionId === '') return
+      registry.observeLocalSessionOutcome(sessionId, ev.data?.reason?.kind === 'error')
+    })
+    return typeof dispose === 'function' ? dispose : () => {}
+  }, 'dsh-multi-device: local session outcomes')
 
   // Local Sessions share the same Host-owned unread set as remote Sessions, so
   // several browsers attached to this Host agree on local reminders too.
@@ -405,7 +421,24 @@ function applyHost(
 
   if (macStatusAvailable) {
     ctx.effect(() => {
-      macStatus = installMacStatus(registry, new URL('../macos/status.applescript', import.meta.url), () => webServer.getOrigin?.())
+      macStatus = installMacStatus(
+        registry,
+        new URL('../macos/status.applescript', import.meta.url),
+        () => webServer.getOrigin?.(),
+        {
+          openSession: (deviceId, sessionId) => { registry.requestFocus(deviceId, sessionId) },
+          openDevice: (deviceId) => { registry.requestFocus(deviceId) },
+          markAllRead: () => { registry.markAllRead() },
+          toggleMute: () => {
+            try {
+              const currentMuted = registry.ui().macNotificationsMuted === true
+              registry.updateUiPreferences({ macNotificationsMuted: !currentMuted })
+            } catch { /* persistence error is non-fatal for menu click */ }
+          },
+          isSessionFocused: (deviceId, sessionId) => registry.isSessionActivelyFocused(deviceId, sessionId),
+          shouldSuppressOsNotifications: () => registry.hasConnectedNotificationClient(),
+        },
+      )
       return () => macStatus?.dispose()
     }, 'dsh-multi-device: macOS task status')
   }

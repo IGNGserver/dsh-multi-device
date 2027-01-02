@@ -28,11 +28,11 @@ class EventSourceMock {
   static instances: EventSourceMock[] = []
   readyState = 1
   onerror: (() => void) | undefined
-  listener: ((event: { data: string }) => void) | undefined
+  listeners = new Map<string, (event: { data: string }) => void>()
   close = vi.fn()
   constructor(_url: string) { EventSourceMock.instances.push(this) }
-  addEventListener(_name: string, listener: (event: { data: string }) => void) { this.listener = listener }
-  emit(snap: MultiDeviceSnapshot) { this.listener?.({ data: JSON.stringify(snap) }) }
+  addEventListener(name: string, listener: (event: { data: string }) => void) { this.listeners.set(name, listener) }
+  emit(snap: MultiDeviceSnapshot) { this.listeners.get('snapshot')?.({ data: JSON.stringify(snap) }) }
 }
 function transport(handler: (request: any) => unknown | Promise<unknown>) {
   const calls: any[] = []

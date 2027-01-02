@@ -25,8 +25,8 @@
 import type { DeviceAttentionView } from '../attention.ts';
 import { type DeviceId, type DeviceView, type MultiDeviceSnapshot } from '../contract.ts';
 import type { MultiDeviceLocaleKey } from './locales.ts';
-/** The three categories the device capsule shows, in title order. */
-export declare const TASKBAR_SEGMENT_ORDER: readonly ["running", "pending", "unread"];
+/** The four categories the device capsule shows, in title order. */
+export declare const TASKBAR_SEGMENT_ORDER: readonly ["failed", "running", "pending", "unread"];
 export type TaskbarSegmentCategory = (typeof TASKBAR_SEGMENT_ORDER)[number];
 /** One counted category; absent categories are omitted rather than shown as 0. */
 export interface TaskbarSegment {
@@ -35,6 +35,7 @@ export interface TaskbarSegment {
 }
 /** Per-category totals across every device. */
 export interface TaskbarTally {
+    readonly failed?: number;
     readonly running: number;
     readonly pending: number;
     readonly unread: number;
@@ -78,7 +79,7 @@ export interface TaskbarTallyOptions {
  * unread set instead of reporting an authoritative-looking zero.
  */
 export declare function tallyTaskbarSessions(input: TaskbarTallyInput, options?: TaskbarTallyOptions): TaskbarTally;
-/** True when nothing is running, waiting or unread. */
+/** True when nothing is failed, running, waiting or unread. */
 export declare function tallyIsEmpty(tally: TaskbarTally): boolean;
 /** Non-zero categories in title order; a quiet strip produces an empty list. */
 export declare function taskbarSegments(tally: TaskbarTally): TaskbarSegment[];

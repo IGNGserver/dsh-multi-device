@@ -86,6 +86,16 @@ function postWebviewVisibility(webview: HTMLElement, visible: boolean): void {
   } catch { /* guest may not be attached yet */ }
 }
 
+function postWebviewTheme(webview: HTMLElement, theme: 'dark' | 'light'): void {
+  try {
+    const code = `window.postMessage(${JSON.stringify({ __dshMdTheme: true, theme })}, '*')`
+    const pending = (webview as HTMLElement & {
+      executeJavaScript?: (code: string) => Promise<unknown>
+    }).executeJavaScript?.(code)
+    if (pending !== undefined) void pending.catch(() => { /* guest not ready */ })
+  } catch { /* guest may not be attached yet */ }
+}
+
 function readHostThemeHint(): 'dark' | 'light' | undefined {
   if (typeof document === 'undefined' || document.body == null || typeof document.body.hasAttribute !== 'function') {
     return undefined
@@ -187,6 +197,30 @@ export function KeepAliveDeviceFrame({
     }
   }, [active, targetUrl, reloadCount, useDesktopWebview])
 
+  // Propagate live light/dark theme switches to already-mounted keep-alive frames
+  // without reloading them.
+  useEffect(() => {
+    if (typeof document === 'undefined' || document.body == null || typeof MutationObserver === 'undefined') return
+    const pushTheme = (): void => {
+      const theme = readHostThemeHint()
+      if (theme === undefined) return
+      const wrapper = frameRef.current
+      if (wrapper === null) return
+      const iframe = wrapper.querySelector('iframe')
+      if (iframe !== null && targetUrl !== undefined) {
+        let origin = '*'
+        try { origin = new URL(targetUrl).origin } catch { /* keep wildcard */ }
+        try { iframe.contentWindow?.postMessage({ __dshMdTheme: true, theme }, origin) } catch { /* ignore */ }
+        return
+      }
+      const webview = wrapper.querySelector<HTMLElement>('webview')
+      if (webview !== null) postWebviewTheme(webview, theme)
+    }
+    const observer = new MutationObserver(pushTheme)
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
+    return () => observer.disconnect()
+  }, [targetUrl, reloadCount, useDesktopWebview])
+
   // Switching a tab changes visibility, but does not move DOM focus. Without a
   // deliberate handoff, keystrokes and Ctrl/Cmd+C can stay in the previous
   // hidden frame. Focus the newly active page once it is rendered.
@@ -222,7 +256,11 @@ export function KeepAliveDeviceFrame({
       lease = undefined
       if (owned !== undefined) void bridge.release(owned).catch(() => {})
     }
-    const fail = (): void => {
+    const fail = (event?: Event): void => {
+      if (event !== undefined) {
+        const failEvent = event as Event & { errorCode?: number; isMainFrame?: boolean }
+        if (failEvent.isMainFrame === false || failEvent.errorCode === -3) return
+      }
       if (!cancelled) setFailedAttempt(attemptKey)
     }
 
@@ -239,7 +277,7 @@ export function KeepAliveDeviceFrame({
       webview.setAttribute('partition', reservation.partition)
       webview.setAttribute('allowpopups', '')
       webview.setAttribute('src', `about:blank#${reservation.lease}`)
-      webview.addEventListener('did-fail-load', fail, { once: true })
+      webview.addEventListener('did-fail-load', fail)
       webview.addEventListener('dom-ready', () => {
         if (!cancelled) postWebviewVisibility(webview, activeRef.current)
       })
@@ -275,8 +313,10 @@ export function KeepAliveDeviceFrame({
       ref={frameRef}
       className="dsh-md-native-frame-wrap"
       style={{
-        display: active ? 'flex' : 'none',
+        display: 'flex',
         visibility: active ? 'visible' : 'hidden',
+        pointerEvents: active ? 'auto' : 'none',
+        zIndex: active ? 2 : 0,
       }}
       data-device-id={device.id}
       data-active={active ? 'true' : 'false'}
@@ -619,6 +659,8 @@ export function NativeTabBar({
         })}
       </div>
 
+      <div className="dsh-md-native-bar-drag-spacer" aria-hidden="true" />
+
       {/* Trailing cluster: always pinned to the bar's right edge. `flex: none` +
           `margin-inline-start: auto` keeps it out of the tab strip's scroll
           area, so the Settings entry can never be scrolled away or clipped. */}
@@ -707,6 +749,7 @@ export function NativeViewport({
     ? fleetAttentionView(state.snapshot)
     : undefined
   const activeDevice = visibleDevices.find(device => device.id === state.activeNativeDeviceId)
+  const restoringRemote = state.loading && state.activeNativeDeviceId !== undefined && activeDevice === undefined
   const stageRef = useRef<HTMLDivElement | null>(null)
 
   // A framed status page cannot recover on its own when the tunnel returns.
@@ -775,7 +818,7 @@ export function NativeViewport({
   const mountedDeviceIds = new Set<DeviceId>(state.keepAliveDeviceIds)
   if (activeDevice !== undefined) mountedDeviceIds.add(activeDevice.id)
   const mountedDevices = visibleDevices.filter(device => mountedDeviceIds.has(device.id))
-  const stageVisible = activeDevice !== undefined
+  const stageVisible = activeDevice !== undefined || restoringRemote
 
   // Switching from a remote device tab back to 本机 hides the remote
   // iframe/webview, which can leave DOM focus stranded in the hidden guest.
@@ -803,6 +846,12 @@ export function NativeViewport({
       data-bridge={activeDevice?.nativePaneState ?? 'idle'}
       aria-hidden={!stageVisible}
     >
+      {restoringRemote && (
+        <div className="dsh-md-native-placeholder" role="status">
+          <StateDot state="ongoing" size={12} />
+          <div className="dsh-md-pref-desc">{t('nativeStartingDevice')}</div>
+        </div>
+      )}
       {activeDevice !== undefined && activeDevice.nativePaneState === 'failed' && (
         <div className="dsh-md-bridge-failed" role="status">
           <IconWarningOutlineRegular size={16} />

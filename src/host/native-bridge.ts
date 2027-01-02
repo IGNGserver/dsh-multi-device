@@ -257,7 +257,17 @@ export const NATIVE_BRIDGE_SCRIPT = String.raw`(function () {
     try {
       window.addEventListener('message', function (event) {
         var data = event && event.data;
-        if (!data || data.__dshMdVisibility !== true) return;
+        if (!data) return;
+        if (data.__dshMdTheme === true && (data.theme === 'dark' || data.theme === 'light')) {
+          try {
+            if (document.body) {
+              if (data.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '');
+              else document.body.removeAttribute('data-ds-dark-theme');
+            }
+          } catch (error) {}
+          return;
+        }
+        if (data.__dshMdVisibility !== true) return;
         var next = data.visible === true;
         if (next === parentVisible) return;
         parentVisible = next;

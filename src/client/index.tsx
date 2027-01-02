@@ -22,6 +22,7 @@ import {
   type SessionsServiceLike,
   type UiWorkspaceServiceLike,
 } from './clientServices.ts'
+import { decodeSessionId, LOCAL_DEVICE_ID, type DeviceId } from '../contract.ts'
 import { LOCALE_NS, en, zh, type MultiDeviceLocaleKey } from './locales.ts'
 import { NativeOverlay } from './NativeOverlay.tsx'
 import { MultiDeviceHubPanel } from './MultiDeviceHubPanel.tsx'
@@ -222,7 +223,7 @@ function applyClient(ctx: ClientContextLike): void {
         preferences: {
           enabled: ui?.appBadge === true,
           metric: normalizeAppBadgeMetric(ui?.appBadgeMetric),
-          dotForRunning: ui?.appBadgeDotForRunning !== false,
+          dotForRunning: ui?.appBadgeDotForRunning === true,
         },
         tally: resolveScopedTally({
           snapshot: state.snapshot,
@@ -234,6 +235,59 @@ function applyClient(ctx: ClientContextLike): void {
     subscribe: listener => clientStore.subscribe(listener),
   }), 'dsh-multi-device: app badge')
   const handleOpenSettings = (): void => { openSettingsSection(ctx, SETTINGS_SECTION_ID) }
+
+  // Focus & notification bridge: handles clicks from the macOS menu bar as well
+  // as rich native Web/Electron Notifications with click-to-jump when permitted.
+  const openTargetSession = async (deviceId: DeviceId, sessionId?: string): Promise<void> => {
+    try { window.focus() } catch { /* ignore */ }
+    if (deviceId === LOCAL_DEVICE_ID || sessionId === undefined || !decodeSessionId(sessionId).isRemote) {
+      clientStore.selectLocalNativeTab()
+      if (sessionId !== undefined && sessionId !== '') {
+        ctx.uiWorkspace?.openSession?.(sessionId)
+        await clientStore.setActiveSession(sessionId)
+      }
+      return
+    }
+    const switched = await clientStore.selectNativeDevice(deviceId)
+    if (switched.ok && sessionId !== undefined && sessionId !== '') {
+      await clientStore.setActiveSession(sessionId)
+    }
+  }
+  ctx.effect(() => clientStore.onFocusRequest(request => {
+    void openTargetSession(request.deviceId, request.sessionId)
+  }), 'dsh-multi-device: focus requests')
+
+  ctx.effect(() => clientStore.onNotification(event => {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    const snap = clientStore.getSnapshot().snapshot
+    if (snap.ui?.macNotifications === false || snap.ui?.macNotificationsMuted === true) return
+    const t = getTranslate()
+    const title = event.kind === 'failed'
+      ? t('notificationFailedTitle')
+      : event.kind === 'pending'
+        ? (event.pendingKind === 'approval'
+            ? t('notificationPendingApprovalTitle')
+            : event.pendingKind === 'plan-review'
+              ? t('notificationPendingPlanTitle')
+              : t('notificationPendingQuestionTitle'))
+        : t('notificationCompletedTitle')
+    const deviceLabel = event.deviceId === LOCAL_DEVICE_ID ? t('nativeLocalTab') : event.deviceName
+    const wsRaw = event.workspace?.replace(/\\/g, '/').replace(/\/+$/, '') ?? ''
+    const wsBase = wsRaw === '' ? '' : (wsRaw.split('/').pop() ?? '')
+    const sessionLabel = event.title?.trim() || event.sessionId.split('~').pop() || event.sessionId
+    const body = [[deviceLabel, wsBase].filter(Boolean).join(' · '), sessionLabel].filter(Boolean).join('\n')
+    try {
+      const note = new Notification(title, {
+        body,
+        tag: `dsh-md:${event.kind}:${event.sessionId}`,
+        silent: event.kind === 'completed',
+      })
+      note.onclick = () => {
+        try { note.close() } catch { /* ignore */ }
+        void openTargetSession(event.deviceId, event.sessionId)
+      }
+    } catch { /* ignore unsupported Notification constructor */ }
+  }), 'dsh-multi-device: client notifications')
 
   // Publish DSH's Session store and navigation surface to the device UI.
   //

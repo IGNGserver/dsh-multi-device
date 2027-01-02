@@ -350,7 +350,7 @@ describe('Taskbar summary & window title exclusion for disabled devices', () => 
     expect(tallyTaskbarSessions({
       devices: [devA, devB],
       unreadSessionIds: [unreadDisabled, unreadEnabled],
-    })).toEqual({ running: 1, pending: 1, unread: 1 })
+    })).toEqual({ failed: 0, running: 1, pending: 1, unread: 1 })
 
     expect(tallyTaskbarSessions({
       devices: [devA, devB],
@@ -373,7 +373,7 @@ describe('Taskbar summary & window title exclusion for disabled devices', () => 
         },
       },
       unreadSessionIds: [],
-    })).toEqual({ running: 1, pending: 0, unread: 0 })
+    })).toEqual({ failed: 0, running: 1, pending: 0, unread: 0 })
 
     expect(resolveWindowTitle({
       activeNativeDeviceId: DeviceId('dev-a'),

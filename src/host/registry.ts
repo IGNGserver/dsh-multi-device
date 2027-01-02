@@ -105,7 +105,7 @@ export function collectAttentionSessionTitles(
   const perDevice = new Map<DeviceId, ReadonlyMap<string, string> | undefined>()
   const seen = new Set<string>()
   for (const view of Object.values(attention)) {
-    for (const sessionId of [...view.runningSessionIds, ...view.pendingSessionIds, ...view.unreadSessionIds]) {
+    for (const sessionId of [...(view.failedSessionIds ?? []), ...view.runningSessionIds, ...view.pendingSessionIds, ...view.unreadSessionIds]) {
       if (seen.has(sessionId)) continue
       seen.add(sessionId)
       const decoded = decodeSessionId(sessionId)
@@ -193,11 +193,12 @@ const DEFAULT_UI_PREFERENCES: MultiDeviceUiPreferences = {
   taskbarSummary: false,
   taskbarSummaryScope: 'all',
   appBadge: false,
-  appBadgeMetric: 'unread',
-  appBadgeDotForRunning: true,
+  appBadgeMetric: 'actionable',
+  appBadgeDotForRunning: false,
   fleetSummary: false,
   macMenuBar: true,
   macNotifications: true,
+  macNotificationsMuted: false,
   maxKeepAlivePages: 6,
   keepAliveIdleMinutes: 30,
 }
@@ -210,10 +211,10 @@ export function sanitizeTaskbarSummaryScope(
   return value === 'all' || value === 'active' || value === 'workspace' ? value : fallback
 }
 
-/** Unknown/absent badge metrics fall back to the historical `unread` count. */
+/** Unknown/absent badge metrics fall back to `actionable` (failed + pending + unread). */
 export function sanitizeAppBadgeMetric(
   value: unknown,
-  fallback: AppBadgeMetric = 'unread',
+  fallback: AppBadgeMetric = 'actionable',
 ): AppBadgeMetric {
   return typeof value === 'string' && (APP_BADGE_METRICS as readonly string[]).includes(value)
     ? (value as AppBadgeMetric)
@@ -274,10 +275,39 @@ function sanitizeNativeGroups(value: unknown): Record<DeviceId, Record<string, b
   return out
 }
 
+export interface SessionAttentionEvent {
+  readonly kind: 'completed' | 'failed' | 'pending'
+  readonly sessionId: string
+  readonly deviceId: DeviceId
+  readonly deviceName: string
+  readonly title?: string
+  readonly workspace?: string
+  readonly pendingKind?: 'approval' | 'question' | 'plan-review'
+}
+
+export interface FocusSessionRequest {
+  readonly deviceId: DeviceId
+  readonly sessionId?: string
+  readonly seq: number
+}
+
+export interface ClientNotificationEvent {
+  readonly kind: 'completed' | 'failed' | 'pending'
+  readonly sessionId: string
+  readonly deviceId: DeviceId
+  readonly deviceName: string
+  readonly title?: string
+  readonly workspace?: string
+  readonly pendingKind?: 'approval' | 'question' | 'plan-review'
+  readonly seq: number
+}
+
 export interface LocalHostProvider {
   readonly macStatusAvailable?: boolean
   /** Emitted only for observed runs, never on restore, token promotion or read replay. */
   readonly onSessionCompleted?: (id: string) => void
+  /** Structured event for observed completion, failure, or newly arrived pending interaction. */
+  readonly onSessionEvent?: (event: SessionAttentionEvent) => void
   /** Full persisted + live identities. Undefined means unavailable, never an authoritative empty list. */
   readonly localSessionCatalog?: (signal?: AbortSignal) => Promise<readonly SessionAttentionFact[] | undefined>
   /** Local webserver port, used for self-loop prevention. */
@@ -325,6 +355,18 @@ export class DeviceRegistry {
     (deviceId: DeviceId, frame: { sessionId: string; key: string; value: unknown; seq: number }) => void
   >()
   private readonly workspaceListeners = new Set<() => void>()
+  private readonly focusListeners = new Set<(request: FocusSessionRequest) => void>()
+  private readonly notificationListeners = new Set<(event: ClientNotificationEvent) => void>()
+  private focusSeq = 0
+  private notificationSeq = 0
+  /** Per-browser window foreground/visibility state for notification suppression. */
+  private readonly clientFocusState = new Map<string, { focused: boolean; visible: boolean; notificationsGranted: boolean; updatedAt: number }>()
+  /** Session IDs whose latest completed turn ended with an execution error (DSH 0.3+). */
+  private readonly sessionFailed = new Set<string>()
+  /** Display titles extracted from the local Session projection cache. */
+  private readonly localSessionTitles = new Map<string, string>()
+  /** Seen pending interaction event IDs to emit `pending` alerts exactly once. */
+  private readonly seenPendingEvents = new Set<string>()
 
   /** Navigation belongs to a browser instance, never to the Host process. */
   private readonly activeSessions = new Map<string, { sessionId?: string; seq: number }>()
@@ -439,6 +481,9 @@ export class DeviceRegistry {
     } = {},
   ) {
     this.storage = new JsonSnapshotFile(dataFilePath, value => value.version === 1 && Array.isArray(value.devices))
+    if (localHost.macStatusAvailable === true) {
+      this.uiPreferences = { ...this.uiPreferences, appBadge: true }
+    }
     this.catalogStorage = new JsonSnapshotFile(join(dirname(dataFilePath), 'catalogs.json'),
       value => value.version === 2 && typeof value.catalogs === 'object' && value.catalogs !== null && !Array.isArray(value.catalogs))
     this.authManager = new DeviceAuthManager(secretsFilePath)
@@ -524,6 +569,71 @@ export class DeviceRegistry {
   onWorkspacesChanged(listener: () => void): () => void {
     this.workspaceListeners.add(listener)
     return () => this.workspaceListeners.delete(listener)
+  }
+
+  onFocusRequest(listener: (request: FocusSessionRequest) => void): () => void {
+    this.focusListeners.add(listener)
+    return () => this.focusListeners.delete(listener)
+  }
+
+  onClientNotification(listener: (event: ClientNotificationEvent) => void): () => void {
+    this.notificationListeners.add(listener)
+    return () => this.notificationListeners.delete(listener)
+  }
+
+  /** Ask attached browser/Desktop clients to switch to a device tab and optionally open a Session. */
+  requestFocus(deviceId: DeviceId, sessionId?: string): FocusSessionRequest {
+    const request: FocusSessionRequest = {
+      deviceId,
+      ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
+      seq: ++this.focusSeq,
+    }
+    for (const listener of this.focusListeners) {
+      try { listener(request) } catch { /* ignore */ }
+    }
+    return request
+  }
+
+  /** Record whether a browser/Desktop client window is actively focused, visible, and able to display native notifications. */
+  setClientWindowFocus(clientId: string, focused: boolean, visible: boolean, notificationsGranted = false): void {
+    const key = clientId || 'legacy'
+    if (!this.clientFocusState.has(key) && this.clientFocusState.size >= 256) {
+      const oldest = this.clientFocusState.keys().next().value
+      if (oldest !== undefined) this.clientFocusState.delete(oldest)
+    }
+    this.clientFocusState.set(key, { focused, visible, notificationsGranted, updatedAt: Date.now() })
+  }
+
+  /** True when any recently active window is focused on this exact device + session. */
+  isSessionActivelyFocused(deviceId: DeviceId, sessionId: string): boolean {
+    const now = Date.now()
+    for (const [clientId, state] of this.clientFocusState) {
+      if (!state.focused || !state.visible || now - state.updatedAt > 60_000) continue
+      const active = this.activeSessions.get(clientId)?.sessionId
+      if (active === sessionId) return true
+      if (deviceId !== LOCAL_DEVICE_ID) {
+        const paneSession = this.nativePanes.get(this.paneKey(deviceId, clientId))?.sessionId
+        if (paneSession !== undefined && encodeRemoteSessionId(deviceId, paneSession) === sessionId) return true
+      }
+    }
+    return false
+  }
+
+  /** True when an attached client can natively show Web/Electron Notifications with click-to-focus. */
+  hasConnectedNotificationClient(): boolean {
+    if (this.notificationListeners.size === 0) return false
+    const now = Date.now()
+    for (const state of this.clientFocusState.values()) {
+      if (state.notificationsGranted && now - state.updatedAt <= 60_000) return true
+    }
+    return false
+  }
+
+  emitClientNotification(event: SessionAttentionEvent): void {
+    const payload: ClientNotificationEvent = { ...event, seq: ++this.notificationSeq }
+    for (const listener of this.notificationListeners) {
+      try { listener(payload) } catch { /* ignore */ }
+    }
   }
 
   /**
@@ -647,6 +757,7 @@ export class DeviceRegistry {
    * from a redundant read touch.
    */
   markSessionRead(sessionId: string, expectedCompletionId?: string): boolean {
+    this.sessionFailed.delete(sessionId)
     return this.readTracker.markRead(sessionId, Date.now(), expectedCompletionId)
   }
 
@@ -661,19 +772,91 @@ export class DeviceRegistry {
    * @returns how many markers were actually removed.
    */
   markDeviceRead(deviceId: DeviceId): number {
+    for (const id of [...this.sessionFailed]) {
+      if (decodeSessionId(id).deviceId === deviceId) this.sessionFailed.delete(id)
+    }
     const changed = this.readTracker.markManyRead(
       sessionId => decodeSessionId(sessionId).deviceId === deviceId,
     )
     return changed.length
   }
 
+  /** Clear every unread and failed marker across all devices (local and remote). */
+  markAllRead(): number {
+    const hadFailed = this.sessionFailed.size > 0
+    this.sessionFailed.clear()
+    const changed = this.readTracker.markManyRead(() => true)
+    if (hadFailed && changed.length === 0) this.bumpRevision()
+    return changed.length
+  }
+
+  /** Record whether a Session's latest completed turn ended with an execution error. */
+  observeSessionOutcome(sessionId: string, failed: boolean): void {
+    if (this.disposed || typeof sessionId !== 'string' || sessionId === '') return
+    const had = this.sessionFailed.has(sessionId)
+    if (failed) this.sessionFailed.add(sessionId)
+    else this.sessionFailed.delete(sessionId)
+    if (had !== failed) this.bumpRevision()
+  }
+
+  /** Local shortcut for DSH 0.3 `turn/end` / `sessionStatus`. */
+  observeLocalSessionOutcome(sessionId: string, failed: boolean): void {
+    if (this.disposed || typeof sessionId !== 'string' || sessionId === '' || decodeSessionId(sessionId).isRemote) return
+    this.observeSessionOutcome(sessionId, failed)
+  }
+
+  private resolveSessionContext(id: string): { deviceId: DeviceId; deviceName: string; title?: string; workspace?: string } {
+    const decoded = decodeSessionId(id)
+    if (!decoded.isRemote) {
+      const localRow = this.localCatalog?.find(row => row.sessionId === id)
+      const title = this.localSessionTitles.get(id) ?? localRow?.title
+      return {
+        deviceId: LOCAL_DEVICE_ID,
+        deviceName: '',
+        ...(title !== undefined && title !== '' ? { title } : {}),
+        ...(localRow?.cwd !== undefined && localRow.cwd !== '' ? { workspace: localRow.cwd } : {}),
+      }
+    }
+    const client = this.clients.get(decoded.deviceId)
+    const summary = client?.sessionSummaries().find(s => s.sessionId === decoded.rawSessionId)
+    const rawTitle = summary?.projections?.values.title
+    const title = typeof rawTitle === 'string' && rawTitle.trim() !== '' ? rawTitle.trim() : undefined
+    return {
+      deviceId: decoded.deviceId,
+      deviceName: client?.deviceConfig.name ?? decoded.deviceId,
+      ...(title !== undefined ? { title } : {}),
+      ...(summary?.cwd !== undefined && summary.cwd !== '' ? { workspace: summary.cwd } : {}),
+    }
+  }
+
+  private rememberPendingEvent(eventKey: string): boolean {
+    if (this.seenPendingEvents.has(eventKey)) return false
+    if (this.seenPendingEvents.size >= 512) {
+      const oldest = this.seenPendingEvents.values().next().value
+      if (oldest !== undefined) this.seenPendingEvents.delete(oldest)
+    }
+    this.seenPendingEvents.add(eventKey)
+    return true
+  }
+
   private observeRunning(id: string, running: boolean): void {
+    if (running) this.sessionFailed.delete(id)
     if (!this.readTracker.observeRunning(id, running)) return
     // Hydrated catalogs can seed unread recovery, but only a run observed by
     // this Host should trigger a system notification.
     const owner = decodeSessionId(id)
     if (!owner.isRemote || this.remoteRunningEvidence.get(id) === this.clients.get(owner.deviceId)?.connectionGeneration) {
       this.localHost.onSessionCompleted?.(id)
+      const context = this.resolveSessionContext(id)
+      const event: SessionAttentionEvent = {
+        kind: this.sessionFailed.has(id) ? 'failed' : 'completed',
+        sessionId: id,
+        ...context,
+      }
+      this.localHost.onSessionEvent?.(event)
+      if (!this.isSessionActivelyFocused(context.deviceId, id)) {
+        this.emitClientNotification(event)
+      }
     }
   }
 
@@ -709,7 +892,22 @@ export class DeviceRegistry {
       return old?.sessionId === request.sessionId && old.kind === request.kind
     })) return
     this.localPending.clear()
-    for (const [id, request] of next) this.localPending.set(id, request)
+    for (const [id, request] of next) {
+      this.localPending.set(id, request)
+      if (this.rememberPendingEvent(`local:${id}`)) {
+        const context = this.resolveSessionContext(request.sessionId)
+        const event: SessionAttentionEvent = {
+          kind: 'pending',
+          sessionId: request.sessionId,
+          pendingKind: request.kind,
+          ...context,
+        }
+        this.localHost.onSessionEvent?.(event)
+        if (!this.isSessionActivelyFocused(context.deviceId, request.sessionId)) {
+          this.emitClientNotification(event)
+        }
+      }
+    }
     this.bumpRevision()
   }
 
@@ -743,6 +941,8 @@ export class DeviceRegistry {
       this.localStatus.clear()
       for (const row of current) {
         this.localStatus.set(row.sessionId, row.running)
+        if (row.title !== undefined && row.title !== '') this.localSessionTitles.set(row.sessionId, row.title)
+        if (row.failed === true) this.sessionFailed.add(row.sessionId)
         this.observeRunning(row.sessionId, row.running)
       }
       this.schedulePersist()
@@ -770,6 +970,8 @@ export class DeviceRegistry {
     if (sessionId === '') return
     if (decodeSessionId(sessionId).isRemote) return
     this.readTracker.remove(sessionId)
+    this.sessionFailed.delete(sessionId)
+    this.localSessionTitles.delete(sessionId)
     this.localStatus.delete(sessionId)
     const mutation = (rows: readonly SessionAttentionFact[]): readonly SessionAttentionFact[] => rows.filter(row => row.sessionId !== sessionId)
     this.localCatalogMutations?.push(mutation)
@@ -1001,6 +1203,30 @@ export class DeviceRegistry {
       | { type: 'waterfall'; event: string; eventId: string; agentId: string; request: Record<string, unknown> }
       | { type: 'cancel'; eventId: string },
   ): void {
+    if (frame.type === 'cancel') {
+      this.seenPendingEvents.delete(`remote:${deviceId}:${frame.eventId}`)
+      return
+    }
+    if (frame.type === 'waterfall') {
+      const decoded = decodeSessionId(frame.agentId)
+      const isPendingEvent = frame.event === 'approval/request' || frame.event === 'user-questions/request' || frame.event === 'plan-review/request'
+      if (isPendingEvent && this.rememberPendingEvent(`remote:${deviceId}:${frame.eventId}`)) {
+        const pendingKind: 'approval' | 'question' | 'plan-review' = frame.event === 'approval/request' ? 'approval'
+          : frame.event === 'plan-review/request' ? 'plan-review' : 'question'
+        const context = this.resolveSessionContext(frame.agentId)
+        const event: SessionAttentionEvent = {
+          kind: 'pending',
+          sessionId: frame.agentId,
+          pendingKind,
+          ...context,
+        }
+        this.localHost.onSessionEvent?.(event)
+        if (!this.isSessionActivelyFocused(decoded.deviceId, frame.agentId)) {
+          this.emitClientNotification(event)
+        }
+      }
+      return
+    }
     if (frame.type !== 'emit') return
     // A deleted Session must not keep an unread marker: nothing can ever open
     // it again, so the badge would stay pinned until the Host restarted.
@@ -1009,6 +1235,7 @@ export class DeviceRegistry {
       if (typeof removedId === 'string') {
         this.remoteRunningEvidence.delete(removedId)
         this.completionBindings.delete(removedId)
+        this.sessionFailed.delete(removedId)
         this.readTracker.remove(removedId)
         this.schedulePersist()
       }
@@ -1734,6 +1961,10 @@ export class DeviceRegistry {
     this.eventListeners.clear()
     this.projectionListeners.clear()
     this.workspaceListeners.clear()
+    this.focusListeners.clear()
+    this.notificationListeners.clear()
+    this.clientFocusState.clear()
+    this.seenPendingEvents.clear()
   }
 
   client(deviceId: DeviceId): RemoteDeviceClient | undefined {
@@ -2293,11 +2524,13 @@ export class DeviceRegistry {
     }
     const localFacts: SessionAttentionFact[] = (this.localCatalog ?? []).map(row => {
       const pending = localPendingBySession.get(row.sessionId)
+      const failed = this.sessionFailed.has(row.sessionId) || row.failed === true
       return {
         ...row,
         deviceId: LOCAL_DEVICE_ID,
         archived: archivedSessionIds.has(row.sessionId),
         origin: subagentSessionIds.has(row.sessionId) ? 'subagent' : row.origin,
+        ...(failed ? { failed: true } : {}),
         ...(pending !== undefined ? { pendingInteractionKind: pending.kind, pendingRequestCount: pending.count } : {}),
       }
     })
@@ -2328,6 +2561,7 @@ export class DeviceRegistry {
           sessionId: namespacedId, deviceId: client.id, running: summary.running,
           blank: summary.blank, origin: summary.origin, archived: archived.has(summary.sessionId),
           runningSubagentCount: childrenByParent.get(summary.sessionId) ?? 0,
+          ...(this.sessionFailed.has(namespacedId) ? { failed: true } : {}),
           ...(summary.cwd !== undefined && summary.cwd !== '' ? { cwd: summary.cwd } : {}),
           ...(pending !== undefined ? { pendingInteractionKind: pending.kind, pendingRequestCount: pending.count } : {}),
         })
@@ -2368,6 +2602,9 @@ export class DeviceRegistry {
       }
       return titles
     })
+    for (const [id, title] of this.localSessionTitles) {
+      if (title !== '' && sessionTitles[id] === undefined) sessionTitles[id] = title
+    }
 
     const localUiState = this.localUiState()
     const result: MultiDeviceSnapshot = {
@@ -2448,6 +2685,7 @@ export class DeviceRegistry {
         : patch.appBadgeDotForRunning === true,
       macMenuBar: patch.macMenuBar ?? this.uiPreferences.macMenuBar ?? true,
       macNotifications: patch.macNotifications ?? this.uiPreferences.macNotifications ?? true,
+      macNotificationsMuted: patch.macNotificationsMuted ?? this.uiPreferences.macNotificationsMuted ?? false,
       fleetSummary: patch.fleetSummary === undefined
         ? this.uiPreferences.fleetSummary === true
         : patch.fleetSummary === true,
@@ -2559,6 +2797,9 @@ export class DeviceRegistry {
         this.bumpRevision()
         this.notifyWorkspacesChanged()
         this.scheduleCatalogPersist()
+      },
+      onSessionOutcome: (_deviceId, sessionId, failed) => {
+        this.observeSessionOutcome(sessionId, failed)
       },
       onAuthState: (deviceId, state, error) => {
         this.setAuthState(deviceId, state, error)
@@ -2674,12 +2915,15 @@ export class DeviceRegistry {
           crossHostUiState: raw.ui.crossHostUiState === true,
           taskbarSummary: raw.ui.taskbarSummary === true,
           taskbarSummaryScope: sanitizeTaskbarSummaryScope(raw.ui.taskbarSummaryScope),
-          appBadge: raw.ui.appBadge === true,
+          appBadge: raw.ui.appBadge === undefined
+            ? this.localHost.macStatusAvailable === true
+            : raw.ui.appBadge === true,
           appBadgeMetric: sanitizeAppBadgeMetric(raw.ui.appBadgeMetric),
-          appBadgeDotForRunning: raw.ui.appBadgeDotForRunning !== false,
+          appBadgeDotForRunning: raw.ui.appBadgeDotForRunning === true,
           fleetSummary: raw.ui.fleetSummary === true,
           macMenuBar: raw.ui.macMenuBar !== false,
           macNotifications: raw.ui.macNotifications !== false,
+          macNotificationsMuted: raw.ui.macNotificationsMuted === true,
           maxKeepAlivePages: sanitizeKeepAlivePages(raw.ui.maxKeepAlivePages),
           keepAliveIdleMinutes: sanitizeKeepAliveIdleMinutes(raw.ui.keepAliveIdleMinutes),
         }

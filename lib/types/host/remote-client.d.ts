@@ -94,6 +94,8 @@ export interface RemoteDeviceCallbacks {
         seq: number;
     }) => void;
     readonly onWorkspacesChanged: (deviceId: DeviceId) => void;
+    /** Optional DSH 0.3 `sessionStatus/follow` outcome callback (true = latest turn errored). */
+    readonly onSessionOutcome?: (deviceId: DeviceId, sessionId: string, failed: boolean) => void;
     /** Optional auth-state callback so 401/403 on control/RPC surfaces in the UI. */
     readonly onAuthState?: (deviceId: DeviceId, state: DeviceAuthState, error?: string) => void;
     /** False when no local consumer subscribes to control projections; trims non-hint projection memory. */
@@ -262,6 +264,7 @@ export declare class RemoteDeviceClient {
     private pump02RemoteEvents;
     private checkDetachedSessions;
     private handle02EmitEvent;
+    private pump03SessionStatus;
     private pump02WorkspaceFollow;
     private pump02SessionControl;
     private refreshLegacy01Lists;

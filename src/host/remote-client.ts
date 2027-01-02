@@ -186,6 +186,8 @@ export interface RemoteDeviceCallbacks {
     frame: { sessionId: string; key: string; value: unknown; seq: number },
   ) => void
   readonly onWorkspacesChanged: (deviceId: DeviceId) => void
+  /** Optional DSH 0.3 `sessionStatus/follow` outcome callback (true = latest turn errored). */
+  readonly onSessionOutcome?: (deviceId: DeviceId, sessionId: string, failed: boolean) => void
   /** Optional auth-state callback so 401/403 on control/RPC surfaces in the UI. */
   readonly onAuthState?: (deviceId: DeviceId, state: DeviceAuthState, error?: string) => void
   /** False when no local consumer subscribes to control projections; trims non-hint projection memory. */
@@ -1246,6 +1248,9 @@ export class RemoteDeviceClient {
       baselineTimer.unref?.()
     })
     try {
+      // Optional DSH 0.3 stream: run alongside the core pumps and never tear down
+      // the mux connection when talking to a 0.2 remote that lacks this endpoint.
+      void this.pump03SessionStatus(signal, epoch)
       await Promise.race([
         closed,
         baselineTimeout,
@@ -1401,6 +1406,30 @@ export class RemoteDeviceClient {
       }
       default:
         break
+    }
+  }
+
+  private async pump03SessionStatus(signal: AbortSignal, epoch = this.catalog.epoch): Promise<void> {
+    if (this.callbacks.onSessionOutcome === undefined) return
+    try {
+      for await (const frame of this.openStream('sessionStatus/follow', {}, signal)) {
+        if (signal.aborted || !this.catalog.isCurrent(epoch)) return
+        if (!isRecord(frame) || typeof frame.type !== 'string') continue
+        if (frame.type === 'baseline' && Array.isArray(frame.items)) {
+          for (const item of frame.items) {
+            if (!isRecord(item) || typeof item.sessionId !== 'string' || typeof item.failed !== 'boolean') continue
+            if (isNamespacedSessionId(item.sessionId)) continue
+            this.callbacks.onSessionOutcome(this.id, encodeRemoteSessionId(this.id, item.sessionId), item.failed)
+          }
+        } else if (frame.type === 'changed' && isRecord(frame.state)) {
+          const state = frame.state
+          if (typeof state.sessionId !== 'string' || typeof state.failed !== 'boolean') continue
+          if (isNamespacedSessionId(state.sessionId)) continue
+          this.callbacks.onSessionOutcome(this.id, encodeRemoteSessionId(this.id, state.sessionId), state.failed)
+        }
+      }
+    } catch {
+      // DSH 0.2 remotes do not expose `sessionStatus/follow`; gracefully degrade to 3-state attention.
     }
   }
 
