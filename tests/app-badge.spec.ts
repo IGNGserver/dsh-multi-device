@@ -58,23 +58,25 @@ beforeEach(() => {
 })
 
 describe('app badge resolution', () => {
-  it('normalizes unknown metrics back to finished-unread', () => {
+  it('normalizes unknown metrics back to actionable', () => {
     expect(normalizeAppBadgeMetric('pending')).toBe('pending')
     expect(normalizeAppBadgeMetric('actionable')).toBe('actionable')
+    expect(normalizeAppBadgeMetric('failed')).toBe('failed')
     expect(normalizeAppBadgeMetric('running')).toBe('running')
     expect(normalizeAppBadgeMetric('unread')).toBe('unread')
-    expect(normalizeAppBadgeMetric('grid')).toBe('unread')
-    expect(normalizeAppBadgeMetric(undefined)).toBe('unread')
-    expect(normalizeAppBadgeMetric(3)).toBe('unread')
+    expect(normalizeAppBadgeMetric('grid')).toBe('actionable')
+    expect(normalizeAppBadgeMetric(undefined)).toBe('actionable')
+    expect(normalizeAppBadgeMetric(3)).toBe('actionable')
   })
 
   it('maps each metric onto the tally category', () => {
-    const value = tally({ running: 2, pending: 3, unread: 4 })
+    const value = tally({ failed: 2, running: 2, pending: 3, unread: 4 })
+    expect(countForAppBadge(value, 'failed')).toBe(2)
     expect(countForAppBadge(value, 'running')).toBe(2)
     expect(countForAppBadge(value, 'pending')).toBe(3)
     expect(countForAppBadge(value, 'unread')).toBe(4)
-    // Actionable is what waits on the user: a reply or an unopened completion.
-    expect(countForAppBadge(value, 'actionable')).toBe(7)
+    // Actionable is what waits on the user: failed, needs-reply, or unopened completion.
+    expect(countForAppBadge(value, 'actionable')).toBe(9)
   })
 
   it('is silent when the preference is off or no snapshot has arrived', () => {
@@ -288,13 +290,13 @@ describe('Host preference plumbing', () => {
     return dir
   }
 
-  it('defaults to off/finished-unread/dot-on and persists the choices', () => {
+  it('defaults to off/actionable/dot-off on non-macOS and persists the choices', () => {
     const dir = tempDir()
     const first = registry(dir)
     expect(first.ui()).toMatchObject({
       appBadge: false,
-      appBadgeMetric: 'unread',
-      appBadgeDotForRunning: true,
+      appBadgeMetric: 'actionable',
+      appBadgeDotForRunning: false,
       fleetSummary: false,
     })
     first.updateUiPreferences({ appBadge: true, appBadgeMetric: 'actionable', appBadgeDotForRunning: false, fleetSummary: true })
@@ -315,6 +317,20 @@ describe('Host preference plumbing', () => {
     })
   })
 
+  it('enables appBadge by default on macOS Desktop hosts', () => {
+    const dir = tempDir()
+    const instance = new DeviceRegistry(join(dir, 'devices.json'), join(dir, 'secrets.json'), {
+      localPort: () => 3080,
+      macStatusAvailable: true,
+    }, { enableTunnels: false })
+    registries.push(instance)
+    expect(instance.ui()).toMatchObject({
+      appBadge: true,
+      appBadgeMetric: 'actionable',
+      appBadgeDotForRunning: false,
+    })
+  })
+
   it('sanitizes an unknown metric back to the previously persisted one', () => {
     const registryInstance = registry(tempDir())
     registryInstance.updateUiPreferences({ appBadgeMetric: 'running' })
@@ -326,7 +342,7 @@ describe('Host preference plumbing', () => {
     expect(() => parseControlPlaneRequest({
       action: 'setUiPreferences',
       payload: { appBadgeMetric: 'grid' },
-    })).toThrow('appBadgeMetric must be one of unread, pending, actionable, running')
+    })).toThrow('appBadgeMetric must be one of unread, pending, actionable, failed, running')
     expect(() => parseControlPlaneRequest({
       action: 'setUiPreferences',
       payload: { appBadge: 1 },

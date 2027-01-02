@@ -837,12 +837,26 @@ html[data-platform='darwin']:not([data-fullscreen]) .dsh-md-native-bar {
   -webkit-app-region: no-drag;
 }
 
+html[data-platform='darwin']:not([data-fullscreen]) .dsh-md-native-tabs {
+  -webkit-app-region: no-drag;
+}
+
+.dsh-md-native-bar-drag-spacer {
+  flex: 1 0 24px;
+  height: 100%;
+  min-width: 24px;
+}
+
+html[data-platform='darwin']:not([data-fullscreen]) .dsh-md-native-bar-drag-spacer {
+  -webkit-app-region: drag;
+}
+
 .dsh-md-native-tabs {
   display: flex;
   align-items: center;
   gap: 6px;
   /* Shrinks and scrolls; the trailing cluster beside it never does. */
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -1013,6 +1027,7 @@ html[data-platform='darwin']:not([data-fullscreen]) .dsh-md-native-bar {
  * reflows, which is a real change worth showing.
  */
 html {
+  --dsh-md-tone-failed: var(--dsw-alias-state-error-primary, #ef4444);
   --dsh-md-tone-pending: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, #f59e0b));
   --dsh-md-tone-running: var(--dsw-alias-state-business-primary, #679efe);
   --dsh-md-tone-done: var(--dsw-alias-state-success-primary, #1f8b4c);
@@ -1103,6 +1118,10 @@ html {
   content: '';
   position: absolute;
   inset: -3px -1px;
+}
+
+.dsh-md-tab-status-seg[data-tone='failed'] {
+  color: var(--dsh-md-tone-failed);
 }
 
 .dsh-md-tab-status-seg[data-tone='pending'] {
@@ -1212,6 +1231,18 @@ html {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.dsh-md-pref-details {
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.dsh-md-pref-details > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  list-style-position: inside;
 }
 
 .dsh-md-native-frame-wrap {

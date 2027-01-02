@@ -454,17 +454,17 @@ export type TaskbarSummaryScope = 'all' | 'active' | 'workspace';
  *
  * The badge is a single integer (or a dot), so one metric has to be chosen:
  *
- * - `unread` (default): finished-and-unread completions, the classic "new
- *   results" badge.
- * - `pending`: Sessions waiting for a reply.
- * - `actionable`: pending + unread, i.e. everything that wants the user's
+ * - `actionable` (default): failed + pending + unread, i.e. everything that wants the user's
  *   attention; running work is not actionable and stays out.
+ * - `failed`: Sessions whose latest unread run ended in an execution error.
+ * - `unread`: finished-and-unread completions, the classic "new results" badge.
+ * - `pending`: Sessions waiting for a reply.
  * - `running`: Sessions currently executing.
  *
  * The badge uses the same scope as the window-title summary so the two
  * surfaces can never disagree about which Sessions they count.
  */
-export declare const APP_BADGE_METRICS: readonly ["unread", "pending", "actionable", "running"];
+export declare const APP_BADGE_METRICS: readonly ["unread", "pending", "actionable", "failed", "running"];
 /** Display order and validation source for {@link AppBadgeMetric}. */
 export type AppBadgeMetric = (typeof APP_BADGE_METRICS)[number];
 /** Display preferences persisted by the Host. */
@@ -537,6 +537,7 @@ export interface MultiDeviceUiPreferences {
     /** Native status surfaces on the Mac running this Host. */
     readonly macMenuBar?: boolean;
     readonly macNotifications?: boolean;
+    readonly macNotificationsMuted?: boolean;
     /**
      * Maximum number of background Native Mode device frames kept alive in the DOM (`1..12`, defaults to `6`).
      * Dirty-draft pages are protected from eviction.

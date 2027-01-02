@@ -235,8 +235,9 @@ const EMPTY_SNAPSHOT: MultiDeviceSnapshot = {
     taskbarSummary: false,
     taskbarSummaryScope: 'all',
     appBadge: false,
-    appBadgeMetric: 'unread',
-    appBadgeDotForRunning: true,
+    appBadgeMetric: 'actionable',
+    appBadgeDotForRunning: false,
+    macNotificationsMuted: false,
     fleetSummary: false,
     maxKeepAlivePages: DEFAULT_MAX_KEEP_ALIVE_PAGES,
     keepAliveIdleMinutes: DEFAULT_KEEP_ALIVE_IDLE_MINUTES,
@@ -258,6 +259,18 @@ export class MultiDeviceClientStore {
   private mainViewVisible = true
   private state: MultiDeviceClientState
   private readonly listeners = new Set<() => void>()
+  private readonly focusListeners = new Set<(request: { deviceId: DeviceId; sessionId?: string; seq: number }) => void>()
+  private readonly notificationListeners = new Set<(event: {
+    kind: 'completed' | 'failed' | 'pending'
+    sessionId: string
+    deviceId: DeviceId
+    deviceName: string
+    title?: string
+    workspace?: string
+    pendingKind?: 'approval' | 'question' | 'plan-review'
+    seq: number
+  }) => void>()
+  private blurWindow: Window | undefined
   private eventSource: EventSource | undefined
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private lastKeepAliveSweepAt = 0
@@ -285,10 +298,15 @@ export class MultiDeviceClientStore {
   private readonly onVisibilityChange = (): void => {
     if (this.isDocumentVisible()) this.ensureSnapshotFresh()
     this.clearUnreadForActiveSession(this.state.snapshot)
+    void this.reportWindowFocus()
   }
   private readonly onWindowFocus = (): void => {
     this.ensureSnapshotFresh()
     this.clearUnreadForActiveSession(this.state.snapshot)
+    void this.reportWindowFocus()
+  }
+  private readonly onWindowBlur = (): void => {
+    void this.reportWindowFocus()
   }
   /** Latest Session reported to the Host, used to dedupe mount/cleanup races. */
   private reportedSessionId: string | undefined
@@ -327,6 +345,25 @@ export class MultiDeviceClientStore {
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  onFocusRequest = (listener: (request: { deviceId: DeviceId; sessionId?: string; seq: number }) => void): (() => void) => {
+    this.focusListeners.add(listener)
+    return () => this.focusListeners.delete(listener)
+  }
+
+  onNotification = (listener: (event: {
+    kind: 'completed' | 'failed' | 'pending'
+    sessionId: string
+    deviceId: DeviceId
+    deviceName: string
+    title?: string
+    workspace?: string
+    pendingKind?: 'approval' | 'question' | 'plan-review'
+    seq: number
+  }) => void): (() => void) => {
+    this.notificationListeners.add(listener)
+    return () => this.notificationListeners.delete(listener)
   }
 
   private setState(patch: Partial<MultiDeviceClientState>): void {
@@ -374,11 +411,14 @@ export class MultiDeviceClientStore {
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       this.focusWindow = window
+      this.blurWindow = window
       window.addEventListener('focus', this.onWindowFocus)
+      window.addEventListener('blur', this.onWindowBlur)
     }
     // Establish the connection fence before issuing the initial HTTP request.
     this.connectSse()
     void this.refreshSnapshot()
+    void this.reportWindowFocus()
     this.clearUnreadForActiveSession(this.state.snapshot)
     this.pollTimer = setInterval(() => {
       if (!this.started || lifecycle !== this.lifecycleGeneration) return
@@ -424,6 +464,8 @@ export class MultiDeviceClientStore {
     this.visibilityDocument = undefined
     this.focusWindow?.removeEventListener('focus', this.onWindowFocus)
     this.focusWindow = undefined
+    this.blurWindow?.removeEventListener('blur', this.onWindowBlur)
+    this.blurWindow = undefined
     this.lastSnapshotAt = 0
     this.lastStallRefetchAt = 0
   }
@@ -570,6 +612,50 @@ export class MultiDeviceClientStore {
         } catch {
           // Ignore malformed event
         }
+      })
+      es.addEventListener('focus', (ev) => {
+        if (!current() || this.eventSource !== es) return
+        try {
+          const request = JSON.parse((ev as MessageEvent<string>).data) as { deviceId?: string; sessionId?: string; seq?: number }
+          if (typeof request?.deviceId !== 'string' || typeof request?.seq !== 'number') return
+          const payload = {
+            deviceId: DeviceId(request.deviceId),
+            ...(typeof request.sessionId === 'string' && request.sessionId !== '' ? { sessionId: request.sessionId } : {}),
+            seq: request.seq,
+          }
+          for (const listener of this.focusListeners) {
+            try { listener(payload) } catch { /* ignore */ }
+          }
+        } catch { /* ignore malformed focus event */ }
+      })
+      es.addEventListener('notification', (ev) => {
+        if (!current() || this.eventSource !== es) return
+        try {
+          const note = JSON.parse((ev as MessageEvent<string>).data) as {
+            kind?: 'completed' | 'failed' | 'pending'
+            sessionId?: string
+            deviceId?: string
+            deviceName?: string
+            title?: string
+            workspace?: string
+            pendingKind?: 'approval' | 'question' | 'plan-review'
+            seq?: number
+          }
+          if (!note || typeof note.sessionId !== 'string' || typeof note.deviceId !== 'string' || typeof note.kind !== 'string' || typeof note.seq !== 'number') return
+          const payload = {
+            kind: note.kind,
+            sessionId: note.sessionId,
+            deviceId: DeviceId(note.deviceId),
+            deviceName: typeof note.deviceName === 'string' ? note.deviceName : '',
+            ...(typeof note.title === 'string' ? { title: note.title } : {}),
+            ...(typeof note.workspace === 'string' ? { workspace: note.workspace } : {}),
+            ...(note.pendingKind !== undefined ? { pendingKind: note.pendingKind } : {}),
+            seq: note.seq,
+          }
+          for (const listener of this.notificationListeners) {
+            try { listener(payload) } catch { /* ignore */ }
+          }
+        } catch { /* ignore malformed notification event */ }
       })
       es.onerror = () => {
         if (!current() || this.eventSource !== es) return
@@ -836,6 +922,32 @@ export class MultiDeviceClientStore {
     this.mainViewVisible = visible
     this.setState({})
     if (visible) this.clearUnreadForActiveSession(this.state.snapshot)
+  }
+
+  /** Report window foreground state + Notification API grant so the Host suppresses duplicates. */
+  reportWindowFocus(): Promise<void> {
+    if (!this.started || this.disposed) return Promise.resolve()
+    const visible = this.isDocumentVisible()
+    const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+      ? document.hasFocus()
+      : visible
+    const notificationsGranted = typeof Notification !== 'undefined' && Notification.permission === 'granted'
+    return this.callControlPlane<{ ok: true }>({
+      action: 'setWindowFocus',
+      payload: { focused, visible, notificationsGranted },
+    }).then(() => {})
+  }
+
+  /** Clear every unread and failed marker across all devices. */
+  async markAllRead(): Promise<boolean> {
+    const res = await this.callControlPlane<{ changed: number; snapshot: MultiDeviceSnapshot }>({
+      action: 'markAllRead',
+    })
+    if (this.isResponseCurrent(res) && res.ok) {
+      this.applyIncomingSnapshot(res.value.snapshot)
+      return true
+    }
+    return false
   }
 
   setActiveSession(sessionId: string | undefined): Promise<void> {

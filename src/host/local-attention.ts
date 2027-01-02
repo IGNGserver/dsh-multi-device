@@ -102,11 +102,23 @@ export async function readLocalAttentionCatalog(
     const runningSubagentCount = Array.isArray(children)
       ? children.filter(child => typeof child?.id === 'string' && running.has(child.id)).length
       : 0
+    let title: string | undefined
+    if (session !== undefined) {
+      try {
+        const titleValues = project?.call(projection, session, ['title']).values
+        if (typeof titleValues?.title === 'string' && titleValues.title.trim() !== '') {
+          title = titleValues.title.trim()
+        }
+      } catch {
+        // Older DSH projections may reject unknown keys.
+      }
+    }
     return {
       sessionId: id, deviceId: 'local', running: running.has(id), origin,
       blank: session === undefined ? false : query.getListMetadata?.(session).blank ?? metadata?.blank ?? session.seq === 0,
       runningSubagentCount,
       ...(typeof cwd === 'string' && cwd !== '' ? { cwd } : {}),
+      ...(title !== undefined ? { title } : {}),
     }
   }
 

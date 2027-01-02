@@ -41,7 +41,7 @@ export type AppBadgeSpec = {
 };
 /** Coerce an unvalidated Host value into a known metric. */
 export declare function normalizeAppBadgeMetric(value: unknown): AppBadgeMetric;
-/** The raw count behind one metric; `actionable` sums pending and unread. */
+/** The raw count behind one metric; `actionable` sums failed, pending and unread. */
 export declare function countForAppBadge(tally: TaskbarTally, metric: AppBadgeMetric): number;
 /**
  * Resolve the badge for one tally.

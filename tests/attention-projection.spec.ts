@@ -114,7 +114,7 @@ describe('pure attention projection', () => {
     expect(selectDeviceAttention([fact('a')], new Set(), { fresh: false }).local.fresh).toBe(false)
     expect(project([fact('a')]).fresh).toBe(true)
     expect(emptyDeviceAttention(false)).toEqual({
-      eligibleSessionIds: [], runningSessionIds: [], pendingSessionIds: [], unreadSessionIds: [], pendingRequestCount: 0, fresh: false,
+      eligibleSessionIds: [], failedSessionIds: [], runningSessionIds: [], pendingSessionIds: [], unreadSessionIds: [], pendingRequestCount: 0, fresh: false,
     })
     expect(selectDeviceAttention([], new Set())).toEqual({})
   })
@@ -141,7 +141,7 @@ describe('native attention capsule', () => {
       fact('running-id', { running: true }), fact('unread-id'),
     ], ['unread-id'])
     const html = markup(view)
-    expect(attentionGroups(view).map(g => [g.category, g.count])).toEqual([['pending', 1], ['running', 1], ['unread', 1]])
+    expect(attentionGroups(view).map(g => [g.category, g.count])).toEqual([['failed', 0], ['pending', 1], ['running', 1], ['unread', 1]])
     for (const [category, tone] of [['pending', 'pending'], ['running', 'running'], ['unread', 'done']]) {
       expect(html).toContain(`data-attention-category="${category}"`)
       // Colour alone carries the category; the tone is the styling hook.
@@ -160,6 +160,24 @@ describe('native attention capsule', () => {
     expect(html).not.toContain('<summary')
     expect(html).not.toContain('<details')
     expect(html).not.toContain('Canvas')
+  })
+
+  it('classifies unread execution errors into failedSessionIds instead of unreadSessionIds', () => {
+    const view = project([
+      fact('err-unread', { failed: true }),
+      fact('err-running', { failed: true, running: true }),
+      fact('err-pending', { failed: true, pendingInteractionKind: 'approval', pendingRequestCount: 1 }),
+      fact('err-read', { failed: true }),
+      fact('ok-unread'),
+    ], ['err-unread', 'err-running', 'err-pending', 'ok-unread'])
+    expect(view.failedSessionIds).toEqual(['err-unread'])
+    expect(view.pendingSessionIds).toEqual(['err-pending'])
+    expect(view.runningSessionIds).toEqual(['err-running'])
+    expect(view.unreadSessionIds).toEqual(['ok-unread'])
+    const html = markup(view)
+    expect(html).toContain('data-attention-category="failed"')
+    expect(html).toContain('data-tone="failed"')
+    expect(html).toContain('aria-label="本机: 1 失败; 会话成员"')
   })
 
   it('marks stale empty data explicitly instead of displaying an authoritative zero', () => {

@@ -90,6 +90,9 @@ export declare class MultiDeviceClientStore {
     private mainViewVisible;
     private state;
     private readonly listeners;
+    private readonly focusListeners;
+    private readonly notificationListeners;
+    private blurWindow;
     private eventSource;
     private pollTimer;
     private lastKeepAliveSweepAt;
@@ -116,6 +119,7 @@ export declare class MultiDeviceClientStore {
     private lastStallRefetchAt;
     private readonly onVisibilityChange;
     private readonly onWindowFocus;
+    private readonly onWindowBlur;
     /** Latest Session reported to the Host, used to dedupe mount/cleanup races. */
     private reportedSessionId;
     private hasReportedSession;
@@ -132,6 +136,21 @@ export declare class MultiDeviceClientStore {
     constructor();
     getSnapshot: () => MultiDeviceClientState;
     subscribe: (listener: () => void) => (() => void);
+    onFocusRequest: (listener: (request: {
+        deviceId: DeviceId;
+        sessionId?: string;
+        seq: number;
+    }) => void) => (() => void);
+    onNotification: (listener: (event: {
+        kind: "completed" | "failed" | "pending";
+        sessionId: string;
+        deviceId: DeviceId;
+        deviceName: string;
+        title?: string;
+        workspace?: string;
+        pendingKind?: "approval" | "question" | "plan-review";
+        seq: number;
+    }) => void) => (() => void);
     private setState;
     private resetActiveSessionReport;
     private isFenceCurrent;
@@ -192,6 +211,10 @@ export declare class MultiDeviceClientStore {
     /** The local mirror is mounted behind device tabs and global panels. */
     effectiveSessionId(): string | undefined;
     setMainViewVisible(visible: boolean): void;
+    /** Report window foreground state + Notification API grant so the Host suppresses duplicates. */
+    reportWindowFocus(): Promise<void>;
+    /** Clear every unread and failed marker across all devices. */
+    markAllRead(): Promise<boolean>;
     setActiveSession(sessionId: string | undefined): Promise<void>;
     /** Clear the scope only when the unmounting Session is still the reported one. */
     clearActiveSession(sessionId: string): void;

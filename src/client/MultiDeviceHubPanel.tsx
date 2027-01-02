@@ -710,45 +710,49 @@ export function MultiDeviceHubPanel({
 
       {/* Global Preferences (aligned with DSH General Settings rows) */}
       <div className="dsh-md-pref-list">
-        <div className="dsh-md-pref-row">
-          <div className="dsh-md-pref-text">
-            <div className="dsh-md-pref-title">{t('taskbarSummaryTitle')}</div>
-            <div className="dsh-md-pref-desc">{t('taskbarSummaryDesc')}</div>
-          </div>
-          <Switch
-            checked={snapshot.ui?.taskbarSummary === true}
-            label={t('taskbarSummaryTitle')}
-            onChange={(enabled) => {
-              void clientStore.setUiPreferences({ taskbarSummary: enabled }).then((res) => {
-                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
-              })
-            }}
-          />
-        </div>
-        <div className="dsh-md-pref-row">
-          <div className="dsh-md-pref-text">
-            <div className="dsh-md-pref-title">{t('taskbarSummaryScopeTitle')}</div>
-            <div className="dsh-md-pref-desc">{t('taskbarSummaryScopeDesc')}</div>
-          </div>
-          <DshSelect
-            compact
-            ariaLabel={t('taskbarSummaryScopeTitle')}
-            style={{ minWidth: 132 }}
-            disabled={snapshot.ui?.taskbarSummary !== true}
-            value={snapshot.ui?.taskbarSummaryScope ?? 'all'}
-            options={[
-              { value: 'all', label: t('taskbarScopeAll') },
-              { value: 'active', label: t('taskbarScopeActive') },
-              { value: 'workspace', label: t('taskbarScopeWorkspace') },
-            ]}
-            onChange={(value) => {
-              if (value !== 'active' && value !== 'workspace' && value !== 'all') return
-              void clientStore.setUiPreferences({ taskbarSummaryScope: value as TaskbarSummaryScope }).then((res) => {
-                if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
-              })
-            }}
-          />
-        </div>
+        {!snapshot.macStatusAvailable && (
+          <>
+            <div className="dsh-md-pref-row">
+              <div className="dsh-md-pref-text">
+                <div className="dsh-md-pref-title">{t('taskbarSummaryTitle')}</div>
+                <div className="dsh-md-pref-desc">{t('taskbarSummaryDesc')}</div>
+              </div>
+              <Switch
+                checked={snapshot.ui?.taskbarSummary === true}
+                label={t('taskbarSummaryTitle')}
+                onChange={(enabled) => {
+                  void clientStore.setUiPreferences({ taskbarSummary: enabled }).then((res) => {
+                    if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                  })
+                }}
+              />
+            </div>
+            <div className="dsh-md-pref-row">
+              <div className="dsh-md-pref-text">
+                <div className="dsh-md-pref-title">{t('taskbarSummaryScopeTitle')}</div>
+                <div className="dsh-md-pref-desc">{t('taskbarSummaryScopeDesc')}</div>
+              </div>
+              <DshSelect
+                compact
+                ariaLabel={t('taskbarSummaryScopeTitle')}
+                style={{ minWidth: 132 }}
+                disabled={snapshot.ui?.taskbarSummary !== true}
+                value={snapshot.ui?.taskbarSummaryScope ?? 'all'}
+                options={[
+                  { value: 'all', label: t('taskbarScopeAll') },
+                  { value: 'active', label: t('taskbarScopeActive') },
+                  { value: 'workspace', label: t('taskbarScopeWorkspace') },
+                ]}
+                onChange={(value) => {
+                  if (value !== 'active' && value !== 'workspace' && value !== 'all') return
+                  void clientStore.setUiPreferences({ taskbarSummaryScope: value as TaskbarSummaryScope }).then((res) => {
+                    if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                  })
+                }}
+              />
+            </div>
+          </>
+        )}
         <div className="dsh-md-pref-row">
           <div className="dsh-md-pref-text">
             <div className="dsh-md-pref-title">{t('appBadgeTitle')}</div>
@@ -772,17 +776,18 @@ export function MultiDeviceHubPanel({
           <DshSelect
             compact
             ariaLabel={t('appBadgeMetricTitle')}
-            style={{ minWidth: 150 }}
+            style={{ minWidth: 170 }}
             disabled={snapshot.ui?.appBadge !== true}
-            value={snapshot.ui?.appBadgeMetric ?? 'unread'}
+            value={snapshot.ui?.appBadgeMetric ?? 'actionable'}
             options={[
-              { value: 'unread', label: t('appBadgeMetricUnread') },
               { value: 'actionable', label: t('appBadgeMetricActionable') },
+              { value: 'failed', label: t('appBadgeMetricFailed') },
               { value: 'pending', label: t('appBadgeMetricPending') },
+              { value: 'unread', label: t('appBadgeMetricUnread') },
               { value: 'running', label: t('appBadgeMetricRunning') },
             ]}
             onChange={(value) => {
-              if (value !== 'unread' && value !== 'pending' && value !== 'actionable' && value !== 'running') return
+              if (value !== 'unread' && value !== 'pending' && value !== 'actionable' && value !== 'failed' && value !== 'running') return
               void clientStore.setUiPreferences({ appBadgeMetric: value as AppBadgeMetric }).then((res) => {
                 if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
               })
@@ -795,9 +800,9 @@ export function MultiDeviceHubPanel({
             <div className="dsh-md-pref-desc">{t('appBadgeDotDesc')}</div>
           </div>
           <Switch
-            checked={snapshot.ui?.appBadgeDotForRunning !== false}
+            checked={snapshot.ui?.appBadgeDotForRunning === true}
             label={t('appBadgeDotTitle')}
-            disabled={snapshot.ui?.appBadge !== true || (snapshot.ui?.appBadgeMetric ?? 'unread') === 'running'}
+            disabled={snapshot.ui?.appBadge !== true || (snapshot.ui?.appBadgeMetric ?? 'actionable') === 'running'}
             onChange={(enabled) => {
               void clientStore.setUiPreferences({ appBadgeDotForRunning: enabled }).then((res) => {
                 if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
@@ -822,6 +827,68 @@ export function MultiDeviceHubPanel({
             />
           </div>
         ))}
+        {snapshot.macStatusAvailable && (
+          <div className="dsh-md-pref-row">
+            <div className="dsh-md-pref-text">
+              <div className="dsh-md-pref-title">{t('macNotificationsMutedTitle')}</div>
+              <div className="dsh-md-pref-desc">{t('macNotificationsMutedDesc')}</div>
+            </div>
+            <Switch
+              checked={snapshot.ui?.macNotificationsMuted === true}
+              label={t('macNotificationsMutedTitle')}
+              disabled={snapshot.ui?.macNotifications === false}
+              onChange={(enabled) => {
+                void clientStore.setUiPreferences({ macNotificationsMuted: enabled }).then((res) => {
+                  if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                })
+              }}
+            />
+          </div>
+        )}
+        {snapshot.macStatusAvailable && (
+          <details className="dsh-md-pref-details">
+            <summary>{t('taskbarSummaryMacHint')}</summary>
+            <div className="dsh-md-pref-row">
+              <div className="dsh-md-pref-text">
+                <div className="dsh-md-pref-title">{t('taskbarSummaryTitle')}</div>
+                <div className="dsh-md-pref-desc">{t('taskbarSummaryDesc')}</div>
+              </div>
+              <Switch
+                checked={snapshot.ui?.taskbarSummary === true}
+                label={t('taskbarSummaryTitle')}
+                onChange={(enabled) => {
+                  void clientStore.setUiPreferences({ taskbarSummary: enabled }).then((res) => {
+                    if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                  })
+                }}
+              />
+            </div>
+            <div className="dsh-md-pref-row">
+              <div className="dsh-md-pref-text">
+                <div className="dsh-md-pref-title">{t('taskbarSummaryScopeTitle')}</div>
+                <div className="dsh-md-pref-desc">{t('taskbarSummaryScopeDesc')}</div>
+              </div>
+              <DshSelect
+                compact
+                ariaLabel={t('taskbarSummaryScopeTitle')}
+                style={{ minWidth: 132 }}
+                disabled={snapshot.ui?.taskbarSummary !== true}
+                value={snapshot.ui?.taskbarSummaryScope ?? 'all'}
+                options={[
+                  { value: 'all', label: t('taskbarScopeAll') },
+                  { value: 'active', label: t('taskbarScopeActive') },
+                  { value: 'workspace', label: t('taskbarScopeWorkspace') },
+                ]}
+                onChange={(value) => {
+                  if (value !== 'active' && value !== 'workspace' && value !== 'all') return
+                  void clientStore.setUiPreferences({ taskbarSummaryScope: value as TaskbarSummaryScope }).then((res) => {
+                    if (!res.ok) pushToast(`${t('actionFailed')}: ${res.error ?? ''}`, 'error')
+                  })
+                }}
+              />
+            </div>
+          </details>
+        )}
         <div className="dsh-md-pref-row">
           <div className="dsh-md-pref-text">
             <div className="dsh-md-pref-title">{t('fleetSummaryTitle')}</div>

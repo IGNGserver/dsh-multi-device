@@ -190,6 +190,8 @@ export interface ControlPlaneRequest {
     | 'setActiveSession'
     | 'markSessionRead'
     | 'markDeviceRead'
+    | 'markAllRead'
+    | 'setWindowFocus'
     | 'setUiPreferences'
     | 'patchUiState'
   readonly payload?: Record<string, unknown>
@@ -198,7 +200,7 @@ export interface ControlPlaneRequest {
 const CONTROL_ACTIONS: ReadonlySet<string> = new Set<ControlPlaneRequest['action']>([
   'snapshot', 'diagnostics', 'upsertDevice', 'removeDevice', 'setDeviceEnabled', 'reconnectDevice',
   'authenticateDevice', 'testDevice', 'listSshKeys', 'setActiveSession',
-  'markSessionRead', 'markDeviceRead', 'setUiPreferences', 'patchUiState',
+  'markSessionRead', 'markDeviceRead', 'markAllRead', 'setWindowFocus', 'setUiPreferences', 'patchUiState',
 ])
 
 /** Validate the transport envelope before TypeScript erases its runtime types. */
@@ -289,6 +291,12 @@ export function validateControlPlanePayload(request: ControlPlaneRequest): void 
       break
     case 'markSessionRead': payloadString(payload, 'sessionId'); payloadString(payload, 'expectedCompletionId', false, 1024); break
     case 'markDeviceRead': case 'removeDevice': case 'reconnectDevice': payloadString(payload, 'deviceId', true, 512); break
+    case 'markAllRead': break
+    case 'setWindowFocus':
+      if (typeof payload.focused !== 'boolean') throw new Error('focused must be a boolean')
+      if (typeof payload.visible !== 'boolean') throw new Error('visible must be a boolean')
+      payloadBoolean(payload, 'notificationsGranted')
+      break
     case 'setDeviceEnabled':
       payloadString(payload, 'deviceId', true, 512)
       if (typeof payload.enabled !== 'boolean') throw new Error('enabled must be a boolean')
@@ -298,7 +306,7 @@ export function validateControlPlanePayload(request: ControlPlaneRequest): void 
     case 'setUiPreferences':
       payloadBoolean(payload, 'crossHostReadState'); payloadBoolean(payload, 'crossHostUiState'); payloadBoolean(payload, 'taskbarSummary')
       payloadBoolean(payload, 'appBadge'); payloadBoolean(payload, 'appBadgeDotForRunning'); payloadBoolean(payload, 'fleetSummary')
-      payloadBoolean(payload, 'macMenuBar'); payloadBoolean(payload, 'macNotifications')
+      payloadBoolean(payload, 'macMenuBar'); payloadBoolean(payload, 'macNotifications'); payloadBoolean(payload, 'macNotificationsMuted')
       if (payload.taskbarSummaryScope !== undefined &&
           payload.taskbarSummaryScope !== 'all' && payload.taskbarSummaryScope !== 'active' && payload.taskbarSummaryScope !== 'workspace') {
         throw new Error('taskbarSummaryScope must be "all", "active" or "workspace"')
@@ -636,6 +644,24 @@ export class MultiDeviceControlPlane {
           }
         }
 
+        case 'markAllRead': {
+          const changed = this.registry.markAllRead()
+          return {
+            ok: true,
+            value: { changed, snapshot: this.registry.snapshot(clientId) },
+          }
+        }
+
+        case 'setWindowFocus': {
+          this.registry.setClientWindowFocus(
+            clientId,
+            payload.focused === true,
+            payload.visible === true,
+            payload.notificationsGranted === true,
+          )
+          return { ok: true, value: { ok: true } }
+        }
+
         case 'upsertDevice': {
           await this.registry.waitForPendingPersistence()
           const input = payload as unknown as UpsertDeviceInput
@@ -727,6 +753,7 @@ export class MultiDeviceControlPlane {
               : {}),
             ...(typeof payload.macMenuBar === 'boolean' ? { macMenuBar: payload.macMenuBar } : {}),
             ...(typeof payload.macNotifications === 'boolean' ? { macNotifications: payload.macNotifications } : {}),
+            ...(typeof payload.macNotificationsMuted === 'boolean' ? { macNotificationsMuted: payload.macNotificationsMuted } : {}),
             ...(typeof payload.fleetSummary === 'boolean'
               ? { fleetSummary: payload.fleetSummary }
               : {}),
@@ -880,6 +907,8 @@ export class MultiDeviceControlPlane {
     let microtaskScheduled = false
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let unsubscribe: (() => void) | undefined
+    let unsubscribeFocus: (() => void) | undefined
+    let unsubscribeNote: (() => void) | undefined
     let cancelDrain: (() => void) | undefined
     const abort = (): void => {
       cleanup()
@@ -896,6 +925,8 @@ export class MultiDeviceControlPlane {
       res.off('error', cleanup)
       if (heartbeat !== undefined) clearInterval(heartbeat)
       unsubscribe?.()
+      unsubscribeFocus?.()
+      unsubscribeNote?.()
       if (gzipStream !== undefined) {
         gzipStream.removeAllListeners()
         gzipStream.destroy()
@@ -982,6 +1013,19 @@ export class MultiDeviceControlPlane {
     res.once('close', cleanup)
     res.on('error', cleanup)
     unsubscribe = this.registry.onSnapshotChanged(scheduleCoalescedSnapshot)
+    const sendSseEvent = (eventName: string, data: unknown): void => {
+      if (closed || res.writableNeedDrain) return
+      const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`
+      if (gzipStream === undefined) {
+        res.write(payload)
+      } else {
+        void writeGzipFrame(gzipStream, payload).catch(() => {
+          if (!closed) res.destroy()
+        })
+      }
+    }
+    unsubscribeFocus = this.registry.onFocusRequest?.(request => sendSseEvent('focus', request))
+    unsubscribeNote = this.registry.onClientNotification?.(note => sendSseEvent('notification', note))
     queued = true
     heartbeat = setInterval(() => {
       if (!closed && !res.writableNeedDrain) {

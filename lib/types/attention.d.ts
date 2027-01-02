@@ -9,6 +9,10 @@ export interface SessionAttentionFact {
     readonly pendingInteractionKind?: string;
     readonly pendingRequestCount?: number;
     readonly runningSubagentCount?: number;
+    /** Whether the latest completed turn ended with an execution error (DSH 0.3+). */
+    readonly failed?: boolean;
+    /** Optional display title extracted when the local catalog exposes it. */
+    readonly title?: string;
     /** Workspace directory when the catalog exposes it; used by workspace-scoped totals. */
     readonly cwd?: string;
 }
@@ -19,6 +23,7 @@ export interface RunningDetail {
 }
 export interface DeviceAttentionView {
     readonly eligibleSessionIds: string[];
+    readonly failedSessionIds?: string[];
     readonly runningSessionIds: string[];
     readonly pendingSessionIds: string[];
     readonly unreadSessionIds: string[];
@@ -32,7 +37,7 @@ export interface DeviceAttentionView {
      */
     readonly runningDetails?: Readonly<Record<string, RunningDetail>>;
     /**
-     * `cwd` for the Sessions in the three visible categories. Used only to
+     * `cwd` for the Sessions in the four visible categories. Used only to
      * restrict a workspace-scoped title; limited to members so a large catalog
      * never turns into a path dump.
      */
@@ -47,8 +52,12 @@ export declare function emptyDeviceAttention(fresh?: boolean): DeviceAttentionVi
  * Merge duplicate catalog facts before classifying. Never truncate to a visible
  * sidebar page. `parentSessionId` deliberately plays no role: forks are roots
  * for attention purposes; subagents and side conversations have no independent sidebar row.
- * Pending > running (including running children) > unread, exclusively.
+ * Failed (unread execution error) > pending > running (including running children) > unread, exclusively.
  */
 export declare function selectDeviceAttention(facts: readonly SessionAttentionFact[], unread: ReadonlySet<string>, policy?: AttentionPolicy): Record<string, DeviceAttentionView>;
 /** All UI unread surfaces consume this exact union when the Host supplies it. */
 export declare function attentionUnreadIds(byDevice: Readonly<Record<string, DeviceAttentionView>>): Set<string>;
+/** Failed (execution error, unread) Session IDs across every device view. */
+export declare function attentionFailedIds(byDevice: Readonly<Record<string, DeviceAttentionView>>): Set<string>;
+/** Actionable Session IDs (failed + pending + unread) across every device view. */
+export declare function attentionActionableIds(byDevice: Readonly<Record<string, DeviceAttentionView>>): Set<string>;

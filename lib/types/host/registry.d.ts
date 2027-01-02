@@ -21,15 +21,41 @@ export declare function collectAttentionSessionTitles(attention: Readonly<Record
 export declare function describeProbeFailure(status: number | undefined, input: UpsertDeviceInput): string;
 /** Unknown/absent scope values fall back to the sidebar-matching default. */
 export declare function sanitizeTaskbarSummaryScope(value: unknown, fallback?: TaskbarSummaryScope): TaskbarSummaryScope;
-/** Unknown/absent badge metrics fall back to the historical `unread` count. */
+/** Unknown/absent badge metrics fall back to `actionable` (failed + pending + unread). */
 export declare function sanitizeAppBadgeMetric(value: unknown, fallback?: AppBadgeMetric): AppBadgeMetric;
 export declare const ACTIVE_RECONCILE_BASE_MS = 45000;
 export declare const IDLE_RECONCILE_BASE_MS = 180000;
 export declare function computeAdaptiveReconcileDelayMs(hasActiveWork: boolean, randomFn?: () => number): number;
+export interface SessionAttentionEvent {
+    readonly kind: 'completed' | 'failed' | 'pending';
+    readonly sessionId: string;
+    readonly deviceId: DeviceId;
+    readonly deviceName: string;
+    readonly title?: string;
+    readonly workspace?: string;
+    readonly pendingKind?: 'approval' | 'question' | 'plan-review';
+}
+export interface FocusSessionRequest {
+    readonly deviceId: DeviceId;
+    readonly sessionId?: string;
+    readonly seq: number;
+}
+export interface ClientNotificationEvent {
+    readonly kind: 'completed' | 'failed' | 'pending';
+    readonly sessionId: string;
+    readonly deviceId: DeviceId;
+    readonly deviceName: string;
+    readonly title?: string;
+    readonly workspace?: string;
+    readonly pendingKind?: 'approval' | 'question' | 'plan-review';
+    readonly seq: number;
+}
 export interface LocalHostProvider {
     readonly macStatusAvailable?: boolean;
     /** Emitted only for observed runs, never on restore, token promotion or read replay. */
     readonly onSessionCompleted?: (id: string) => void;
+    /** Structured event for observed completion, failure, or newly arrived pending interaction. */
+    readonly onSessionEvent?: (event: SessionAttentionEvent) => void;
     /** Full persisted + live identities. Undefined means unavailable, never an authoritative empty list. */
     readonly localSessionCatalog?: (signal?: AbortSignal) => Promise<readonly SessionAttentionFact[] | undefined>;
     /** Local webserver port, used for self-loop prevention. */
@@ -68,6 +94,18 @@ export declare class DeviceRegistry {
     private readonly eventListeners;
     private readonly projectionListeners;
     private readonly workspaceListeners;
+    private readonly focusListeners;
+    private readonly notificationListeners;
+    private focusSeq;
+    private notificationSeq;
+    /** Per-browser window foreground/visibility state for notification suppression. */
+    private readonly clientFocusState;
+    /** Session IDs whose latest completed turn ended with an execution error (DSH 0.3+). */
+    private readonly sessionFailed;
+    /** Display titles extracted from the local Session projection cache. */
+    private readonly localSessionTitles;
+    /** Seen pending interaction event IDs to emit `pending` alerts exactly once. */
+    private readonly seenPendingEvents;
     /** Navigation belongs to a browser instance, never to the Host process. */
     private readonly activeSessions;
     private revision;
@@ -169,6 +207,17 @@ export declare class DeviceRegistry {
         seq: number;
     }) => void): () => void;
     onWorkspacesChanged(listener: () => void): () => void;
+    onFocusRequest(listener: (request: FocusSessionRequest) => void): () => void;
+    onClientNotification(listener: (event: ClientNotificationEvent) => void): () => void;
+    /** Ask attached browser/Desktop clients to switch to a device tab and optionally open a Session. */
+    requestFocus(deviceId: DeviceId, sessionId?: string): FocusSessionRequest;
+    /** Record whether a browser/Desktop client window is actively focused, visible, and able to display native notifications. */
+    setClientWindowFocus(clientId: string, focused: boolean, visible: boolean, notificationsGranted?: boolean): void;
+    /** True when any recently active window is focused on this exact device + session. */
+    isSessionActivelyFocused(deviceId: DeviceId, sessionId: string): boolean;
+    /** True when an attached client can natively show Web/Electron Notifications with click-to-focus. */
+    hasConnectedNotificationClient(): boolean;
+    emitClientNotification(event: SessionAttentionEvent): void;
     /**
      * Ask every live multiplexed `$events` generation to publish
      * `api-session/added` for the given namespaced Session ids.
@@ -231,6 +280,14 @@ export declare class DeviceRegistry {
      * @returns how many markers were actually removed.
      */
     markDeviceRead(deviceId: DeviceId): number;
+    /** Clear every unread and failed marker across all devices (local and remote). */
+    markAllRead(): number;
+    /** Record whether a Session's latest completed turn ended with an execution error. */
+    observeSessionOutcome(sessionId: string, failed: boolean): void;
+    /** Local shortcut for DSH 0.3 `turn/end` / `sessionStatus`. */
+    observeLocalSessionOutcome(sessionId: string, failed: boolean): void;
+    private resolveSessionContext;
+    private rememberPendingEvent;
     private observeRunning;
     /** Local DSH session status, observed through this Host's own event bus. */
     observeLocalSessionStatus(sessionId: string, running: boolean): void;

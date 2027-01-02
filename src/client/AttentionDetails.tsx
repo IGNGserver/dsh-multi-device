@@ -59,7 +59,7 @@ import { getClientServices, useSessionListSnapshot } from './clientServices.ts'
 import type { MultiDeviceLocaleKey } from './locales.ts'
 import { clientStore, deviceStateToDotState, useMultiDeviceState } from './state.ts'
 
-export type AttentionCategory = 'pending' | 'running' | 'unread'
+export type AttentionCategory = 'failed' | 'pending' | 'running' | 'unread'
 
 export interface AttentionDetailsProps {
   readonly view?: DeviceAttentionView
@@ -92,7 +92,9 @@ export interface AttentionDetailsProps {
 export function attentionGroups(view: DeviceAttentionView): {
   category: AttentionCategory; ids: readonly string[]; count: number
 }[] {
+  const failedIds = view.failedSessionIds ?? []
   return [
+    { category: 'failed', ids: failedIds, count: failedIds.length },
     { category: 'pending', ids: view.pendingSessionIds, count: view.pendingSessionIds.length },
     { category: 'running', ids: view.runningSessionIds, count: view.runningSessionIds.length },
     { category: 'unread', ids: view.unreadSessionIds, count: view.unreadSessionIds.length },
@@ -107,6 +109,7 @@ export function attentionGroups(view: DeviceAttentionView): {
  */
 export function attentionLabels(t: (key: MultiDeviceLocaleKey) => string) {
   return {
+    taskFailed: t('attentionFailed'),
     pending: t('attentionPending'),
     running: t('attentionRunning'),
     unread: t('attentionUnread'),
@@ -122,6 +125,7 @@ export function attentionLabels(t: (key: MultiDeviceLocaleKey) => string) {
 }
 
 const CATEGORY_COUNT_KEY: Record<AttentionCategory, MultiDeviceLocaleKey> = {
+  failed: 'failedCount',
   pending: 'pendingCount',
   running: 'runningCount',
   unread: 'unreadCount',
@@ -133,9 +137,10 @@ function deviceStateOf(snapshot: MultiDeviceSnapshot, deviceId: string): DeviceC
 }
 
 /** Colour alone carries the category, so the tone name is the styling hook. */
-export type AttentionTone = 'pending' | 'running' | 'done'
+export type AttentionTone = 'failed' | 'pending' | 'running' | 'done'
 
 const CATEGORY_TONE: Record<AttentionCategory, AttentionTone> = {
+  failed: 'failed',
   pending: 'pending',
   running: 'running',
   unread: 'done',
@@ -364,7 +369,6 @@ export function AttentionDetails({
                   setOpenCategory(segment.category)
                 }}
               >
-                {segment.category === 'unread' && snapshot.macStatusAvailable && <span aria-hidden="true">✓&nbsp;</span>}
                 {chipCount(segment.count)}
               </button>
             )

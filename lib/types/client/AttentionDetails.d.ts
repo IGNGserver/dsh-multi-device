@@ -1,7 +1,7 @@
 import React from 'react';
 import type { DeviceAttentionView } from '../attention.ts';
 import type { MultiDeviceLocaleKey } from './locales.ts';
-export type AttentionCategory = 'pending' | 'running' | 'unread';
+export type AttentionCategory = 'failed' | 'pending' | 'running' | 'unread';
 export interface AttentionDetailsProps {
     readonly view?: DeviceAttentionView;
     readonly deviceName: string;
@@ -41,6 +41,7 @@ export declare function attentionGroups(view: DeviceAttentionView): {
  * dictionaries keyed off the Chinese label for This Device.
  */
 export declare function attentionLabels(t: (key: MultiDeviceLocaleKey) => string): {
+    taskFailed: string;
     pending: string;
     running: string;
     unread: string;
@@ -54,7 +55,7 @@ export declare function attentionLabels(t: (key: MultiDeviceLocaleKey) => string
     requests: string;
 };
 /** Colour alone carries the category, so the tone name is the styling hook. */
-export type AttentionTone = 'pending' | 'running' | 'done';
+export type AttentionTone = 'failed' | 'pending' | 'running' | 'done';
 export interface AttentionSegment {
     readonly category: AttentionCategory;
     readonly tone: AttentionTone;
